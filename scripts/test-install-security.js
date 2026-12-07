@@ -86,8 +86,44 @@ try {
   });
   const backupDir = `${pluginDir}.bak`;
   assert(fs.existsSync(path.join(backupDir, 'custom-marker.txt')), 'install.js deve criar backup .bak ao sobrescrever instalação existente');
+
+  // 6. Testar adaptadores nativos dos 11 subagentes (OpenCode & Claude Code)
+  const { syncAgentsToTarget } = require(path.join(rootDir, 'scripts', 'lib', 'agent-adapters.js'));
+  const srcAgentsDir = path.join(rootDir, 'agents');
+  const tmpOpenCodeAgents = path.join(tmpWorkspace, 'opencode-agents');
+  const tmpClaudeAgents = path.join(tmpWorkspace, 'claude-agents');
+  const tmpUniversalAgents = path.join(tmpWorkspace, 'universal-agents');
+
+  // Semeia sobras legadas para provar limpeza automatica
+  fs.mkdirSync(tmpOpenCodeAgents, { recursive: true });
+  fs.writeFileSync(path.join(tmpOpenCodeAgents, 'cartographer.agent.md'), 'stale', 'utf-8');
+  fs.mkdirSync(tmpClaudeAgents, { recursive: true });
+  fs.writeFileSync(path.join(tmpClaudeAgents, 'cartographer.agent.md'), 'stale', 'utf-8');
+  fs.mkdirSync(tmpUniversalAgents, { recursive: true });
+  fs.writeFileSync(path.join(tmpUniversalAgents, 'maestro.agent.md'), 'legacy', 'utf-8');
+
+  const ocCount = syncAgentsToTarget(srcAgentsDir, tmpOpenCodeAgents, 'opencode');
+  const clCount = syncAgentsToTarget(srcAgentsDir, tmpClaudeAgents, 'claude');
+  const unCount = syncAgentsToTarget(srcAgentsDir, tmpUniversalAgents, 'antigravity');
+
+  assert.strictEqual(ocCount, 11, 'OpenCode deve receber todos os 11 subagentes convertidos');
+  assert.strictEqual(clCount, 11, 'Claude Code deve receber todos os 11 subagentes convertidos');
+  assert.strictEqual(unCount, 11, 'Universal deve receber todos os 11 subagentes');
+  assert(!fs.existsSync(path.join(tmpOpenCodeAgents, 'cartographer.agent.md')), 'OpenCode nao deve manter sobra .agent.md');
+  assert(!fs.existsSync(path.join(tmpClaudeAgents, 'cartographer.agent.md')), 'Claude Code nao deve manter sobra .agent.md');
+  assert(!fs.existsSync(path.join(tmpUniversalAgents, 'maestro.agent.md')), 'Universal deve limpar sobra legada maestro.agent.md');
+
+  const ocCart = fs.readFileSync(path.join(tmpOpenCodeAgents, 'cartographer.md'), 'utf-8');
+  assert(/mode:\s*subagent/.test(ocCart), 'OpenCode cartographer.md deve usar mode: subagent');
+  assert(/write:\s*false/.test(ocCart) && /edit:\s*false/.test(ocCart), 'OpenCode cartographer.md (read-only) deve bloquear write e edit');
+
+  const ocUi = fs.readFileSync(path.join(tmpOpenCodeAgents, 'ui-craftsman.md'), 'utf-8');
+  assert(/write:\s*true/.test(ocUi) && /edit:\s*true/.test(ocUi), 'OpenCode ui-craftsman.md deve habilitar write e edit');
+
+  const clUi = fs.readFileSync(path.join(tmpClaudeAgents, 'ui-craftsman.md'), 'utf-8');
+  assert(/name:\s*ui-craftsman/.test(clUi) && /tools:.*Read.*Bash.*Write.*Edit/.test(clUi), 'Claude Code ui-craftsman.md deve mapear tools nativos');
 } finally {
   fs.rmSync(tmpWorkspace, { recursive: true, force: true });
 }
 
-console.log('✅ Segurança de install.js e switch-version.js verificada (validação de tag, allowlist SSRF, --dry-run, backup .bak e execFileSync).');
+console.log('✅ Segurança de install.js, switch-version.js e adaptadores de 11 subagentes (Antigravity/OpenCode/Claude) verificada.');

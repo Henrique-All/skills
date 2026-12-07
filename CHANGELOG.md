@@ -14,6 +14,9 @@ e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR
   3. **Passo 3:** Apresentar resumo executivo conciso (6–10 linhas) no chat com link para `.plan/PLAN.md` e aguardar `"OK"` antes de editar qualquer código-fonte no Turno 2.
 - **Versão Dinâmica no CLI & Pipeline (`bin/orch.js` & `scripts/orch-pipeline.js`):** Versão lida automaticamente de `package.json`/`plugin.json` e nova seção explícita **`3. Plano de Ação Técnico da Demanda`** no template do `.plan/PLAN.md`, coberta por testes de regressão em `orch/test/validate.js` e `orch/test/installed-layout.check.js`.
 - **Suporte Nativo a OpenCode & ChatGPT Codex (`install.js`, `*/install.js`, `scripts/doctor.js`):** Sincronização local e global de skills completas, slash commands, prompts, subagentes e `AGENTS.md`, preservando `.agents/skills/`.
+- **Adaptador Nativo dos 11 Subagentes Multi-Plataforma (`scripts/lib/agent-adapters.js` + `agents/*.agent.md`):**
+  - Atualizados os 11 subagentes em `agents/*.agent.md` para as tools modernas do Antigravity 2.0 (`read_file`, `write_file`, `edit_file`, `run_command`, `invoke_subagent`) + `subagent: true`.
+  - Conversão automática no `install.js` para o formato nativo de cada ferramenta: **OpenCode** (`<nome>.md` com `mode: subagent` e mapa booleano `tools: { read, bash, write, edit }`), **Claude Code** (`<nome>.md` com `tools: Read, Grep, Glob, Bash[, Write][, Edit]`) e limpeza de sobras legadas (`*.agent.md` duplicados e `maestro.agent.md` / `mobile-converter.agent.md`).
 
 ### 📋 Parte 1: Correções Estruturais, Documentação e Governança
 1. **Contagens Unificadas (11 Subagentes & 10 Skills):** Alinhados os números reais de arquivos em `agents/*.agent.md` (**11 subagentes**) e diretórios com `SKILL.md` (**10 skills** = 9 skills de domínio + comando mestre `orch`) em todo o `README.md`, `plugin.json`, `package.json`, `scripts/doctor.js` e `scripts/test-all.js`.

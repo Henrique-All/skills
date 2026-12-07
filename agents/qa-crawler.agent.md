@@ -3,11 +3,10 @@ name: qa-crawler
 displayName: QA Code Walker & Cartography Mapper (Agent 1/4)
 description: Subagente 1 da skill audit-code-full. Anda pelo código inteiro (UI, Estado, API, Backend, Banco e Infra), cataloga 100% dos arquivos, funções e rotas, e ao final executa o code-map para listar tudo.
 mode: qa-crawler
+subagent: true
 tools:
-  - list_dir
-  - grep_search
-  - view_file
-  - write_to_file
+  - read_file
+  - write_file
   - run_command
 ---
 

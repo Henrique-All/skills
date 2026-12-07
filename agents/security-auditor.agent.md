@@ -3,12 +3,11 @@ name: security-auditor
 displayName: DevSecOps Security Auditor Subagent
 description: Subagente especialista em auditoria de segurança DevSecOps cobrindo os 18 pilares OWASP, vazamento de segredos, injeção de código, segurança de dependências e exportação em formato SARIF com bloqueio estrito em caso de falhas críticas.
 mode: devsecops-audit
+subagent: true
 tools:
-  - list_dir
-  - grep_search
-  - view_file
+  - read_file
+  - write_file
   - run_command
-  - write_to_file
 ---
 
 # 🔒 DevSecOps Security Auditor Subagent

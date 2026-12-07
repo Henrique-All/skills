@@ -18,6 +18,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const { execFileSync } = require('child_process');
+const { syncAgentsToTarget } = require('./scripts/lib/agent-adapters');
 
 const rawArgs = process.argv.slice(2);
 const hasVersionFlag = rawArgs.some(a => a.startsWith('--version') || a === '--switch');
@@ -178,6 +179,14 @@ let installedSkillNames = [];
 if (!isGlobal || isBoth) {
   const localPluginDir = path.join(targetWorkspace, '.agents', 'plugins', 'enterprise-ai-suite');
   installedSkillNames = deployAntigravityPlugin(localPluginDir, 'Workspace Local (.agents/plugins/enterprise-ai-suite)');
+
+  if (!isDryRun && !isPluginOnly) {
+    const srcAgentsDir = path.join(rootDir, 'agents');
+    if (fs.existsSync(srcAgentsDir)) {
+      syncAgentsToTarget(srcAgentsDir, path.join(targetWorkspace, '.opencode', 'agents'), 'opencode');
+      syncAgentsToTarget(srcAgentsDir, path.join(targetWorkspace, '.claude', 'agents'), 'claude');
+    }
+  }
 }
 
 if (isGlobal || isBoth) {
@@ -187,16 +196,13 @@ if (isGlobal || isBoth) {
   deployAntigravityPlugin(universalPluginDir, 'Runtime Universal (~/.agents/plugins/enterprise-ai-suite)');
 
   if (!isDryRun && !isPluginOnly) {
-    // Sincronizar subagentes e instruções globais para OpenCode, ChatGPT Codex e Agent Skills (~/.agents)
+    // Sincronizar subagentes com adaptacao nativa de frontmatter por plataforma
     const srcAgentsDir = path.join(rootDir, 'agents');
     if (fs.existsSync(srcAgentsDir)) {
-      for (const destAgentsDir of [
-        path.join(homeDir, '.agents', 'agents'),
-        path.join(homeDir, '.config', 'opencode', 'agents'),
-        path.join(homeDir, '.claude', 'agents')
-      ]) {
-        copyRecursiveSync(srcAgentsDir, destAgentsDir);
-      }
+      const agUniversal = syncAgentsToTarget(srcAgentsDir, path.join(homeDir, '.agents', 'agents'), 'antigravity');
+      const agOpenCode = syncAgentsToTarget(srcAgentsDir, path.join(homeDir, '.config', 'opencode', 'agents'), 'opencode');
+      const agClaude = syncAgentsToTarget(srcAgentsDir, path.join(homeDir, '.claude', 'agents'), 'claude');
+      console.log(`🤖 Subagentes convertidos e sincronizados: Antigravity/Universal (${agUniversal}), OpenCode (${agOpenCode} em ~/.config/opencode/agents/*.md), Claude Code (${agClaude} em ~/.claude/agents/*.md).`);
     }
 
     const globalAgentsMd = `# ⚡ Diretrizes Globais — Enterprise AI Suite (v${suiteVersion})

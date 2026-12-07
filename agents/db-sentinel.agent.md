@@ -3,10 +3,9 @@ name: db-sentinel
 displayName: Database Sentinel Subagent
 description: Subagente especialista em modelagem relacional, prevenção de locks de tabela, validação de migrations seguras em 3 passos e detecção de índices faltantes em chaves estrangeiras (Prisma, Drizzle, SQL).
 mode: database-architect
+subagent: true
 tools:
-  - list_dir
-  - grep_search
-  - view_file
+  - read_file
   - run_command
 ---
 

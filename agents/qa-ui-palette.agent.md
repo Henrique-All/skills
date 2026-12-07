@@ -3,10 +3,9 @@ name: qa-ui-palette
 displayName: QA UI & Code-UI Palette Inspector (Agent 3/4)
 description: Subagente 3 da skill audit-code-full. Verifica o UI visual e o UI do código (TSX/JSX/CSS/Tailwind), garantindo respeito absoluto à paleta de cores oficial, tokens semânticos e contraste Dual-Theme (Light/Dark).
 mode: qa-ui-palette
+subagent: true
 tools:
-  - list_dir
-  - grep_search
-  - view_file
+  - read_file
   - run_command
 ---
 

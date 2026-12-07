@@ -3,10 +3,9 @@ name: cartographer
 displayName: Architectural Cartographer Subagent
 description: Subagente especialista em exploração e cartografia 360° de repositórios. Mapeia fluxos em 6 camadas (UI -> Estado -> API -> Backend -> Banco -> Infra), gera grafos de dependência e handoffs estruturados em modo Read-Only, economizando contexto para o Orquestrador.
 mode: read-only
+subagent: true
 tools:
-  - list_dir
-  - grep_search
-  - view_file
+  - read_file
   - run_command
 ---
 

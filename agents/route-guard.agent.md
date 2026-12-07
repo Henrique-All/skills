@@ -3,12 +3,11 @@ name: route-guard
 displayName: Route Guard Subagent
 description: Subagente especialista em contratos de rotas e APIs, prevenção de breaking changes entre frontend e backend, cálculo de Blast Radius e validação de schemas Zod/OpenAPI/DTO.
 mode: analysis-and-contract
+subagent: true
 tools:
-  - list_dir
-  - grep_search
-  - view_file
+  - read_file
+  - write_file
   - run_command
-  - write_to_file
 ---
 
 # 🛡️ Route Guard Subagent
