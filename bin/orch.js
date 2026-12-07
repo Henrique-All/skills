@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * bin/orch.js
- * CLI Master do Enterprise AI Suite (v2.8.0)
+ * CLI Master do Enterprise AI Suite
  * Permite acionar diagnósticos, inicialização de projetos, testes, QA brute-force e trocas de versão.
  */
 
@@ -10,6 +10,16 @@ const fs = require('fs');
 const path = require('path');
 
 const rootDir = path.resolve(__dirname, '..');
+let suiteVersion = '2.8.1';
+for (const manifest of ['package.json', 'plugin.json']) {
+  const manifestPath = path.join(rootDir, manifest);
+  if (fs.existsSync(manifestPath)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(manifestPath, 'utf-8'));
+      if (parsed.version) { suiteVersion = parsed.version; break; }
+    } catch {}
+  }
+}
 const args = process.argv.slice(2);
 const command = args[0] || 'help';
 
@@ -42,7 +52,7 @@ const searchedPaths = {
 
 function printHelp() {
   console.log(`
-⚡ ENTERPRISE AI SUITE — CLI MASTER (v2.8.0)
+⚡ ENTERPRISE AI SUITE — CLI MASTER (v${suiteVersion})
 
 Uso:
   orch <comando> [opções]

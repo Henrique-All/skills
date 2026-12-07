@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * scripts/orch-pipeline.js
- * Pipeline de Execução Unificada do Enterprise AI Suite (v2.8.0)
+ * Pipeline de Execução Unificada do Enterprise AI Suite
  * 
  * Executa determinística e compulsoriamente auditorias locais (Node.js na CPU):
  * - S1: Cartografia 360° (AST & Nós) — SEMPRE OBRIGATÓRIA (Fundação)
@@ -24,6 +24,16 @@ const path = require('path');
 const { execSync } = require('child_process');
 
 const rootDir = path.resolve(__dirname, '..');
+let suiteVersion = '2.8.1';
+for (const manifest of ['package.json', 'plugin.json']) {
+  const manifestPath = path.join(rootDir, manifest);
+  if (fs.existsSync(manifestPath)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(manifestPath, 'utf-8'));
+      if (parsed.version) { suiteVersion = parsed.version; break; }
+    } catch {}
+  }
+}
 const args = process.argv.slice(2);
 
 // Flags de escopo direto
@@ -77,7 +87,7 @@ const projectDir = targetArg ? path.resolve(targetArg) : process.cwd();
 const demand = args.filter((a) => a !== targetArg && !a.startsWith('--')).join(' ') || 'Orquestração e Desenvolvimento do Projeto';
 
 console.log('===============================================================');
-console.log('⚡ ENTERPRISE AI SUITE — PIPELINE DE VALIDAÇÃO UNIFICADA (v2.8.0)');
+console.log(`⚡ ENTERPRISE AI SUITE — PIPELINE DE VALIDAÇÃO UNIFICADA (v${suiteVersion})`);
 console.log('===============================================================');
 console.log(`📁 Projeto Alvo: ${projectDir}`);
 console.log(`🎯 Demanda: "${demand}"`);
@@ -464,7 +474,7 @@ function quadrantValue(r, label, text) {
   return text;
 }
 
-const planMd = `# 🎯 Plano de Engenharia Unificado — Enterprise AI Suite (v2.8.0)
+const planMd = `# 🎯 Plano de Engenharia Unificado — Enterprise AI Suite (v${suiteVersion})
 
 > **Demanda:** "${demand}"  
 > **Projeto:** \`${path.basename(projectDir)}\`  
@@ -500,11 +510,22 @@ ${topFindingsSection}
 
 ---
 
-## 📋 3. Checklist de Execução & Governança
+## 🎯 3. Plano de Ação Técnico da Demanda
 
-- [ ] Execução cirúrgica focada nos requisitos da demanda ("${demand}")
+> ⚠️ **PENDENTE DE PREENCHIMENTO PELO AGENTE (TURNO 1):**
+> O pipeline local acima executou as auditorias estáticas do repositório. Antes de pedir autorização ("OK"), o agente **DEVE** ler cirurgicamente os arquivos envolvidos na demanda (\`${demand}\`) — guiado por \`.code-map/INDEX.md\` e pelos arquivos citados pelo usuário — e substituir esta seção pelo plano técnico real:
+> - **Diagnóstico Real / Fluxo Atual** (com arquivos, símbolos e linhas lidos)
+> - **Arquivos Afetados** (criar / modificar)
+> - **Passo a Passo Cirúrgico da Implementação** (regras de negócio, contratos, edge cases)
+> - **Riscos & Estratégia de Validação / Testes**
+
+---
+
+## 📋 4. Checklist de Execução & Governança
+
+- [ ] Plano de Ação Técnico real preenchido na Seção 3 com base na leitura cirúrgica dos arquivos da demanda ("${demand}")
 - [ ] Preservação da integridade de contratos de API, eventos e layouts existentes
-- [ ] Coerência visual nos temas Claro e Escuro + responsividade mobile verificada
+- [ ] Coerência visual nos temas Claro e Escuro + responsividade mobile verificada (quando aplicável)
 `;
 
 fs.writeFileSync(path.join(planDir, 'PLAN.md'), planMd, 'utf8');
