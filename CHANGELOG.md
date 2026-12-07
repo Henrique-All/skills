@@ -7,6 +7,14 @@ e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR
 
 ## [2.8.1] - 2026-11-09 — 🛡️ Auditoria Geral de Engenharia, Hardening de Segurança, Isolamento VM, Unificação de Versões & Higiene do Monorepo
 
+### 🐛 Fix Crítico no `/orch` (Plano de Ação Técnico Real no Turno 1) & Suporte OpenCode / ChatGPT Codex
+- **Correção da regressão do `orch/SKILL.md` (fim do `.plan/PLAN.md` genérico):** Removida a trava `"ZERO TOKENS DE LEITURA NA LLM"` da v2.8.0 que proibia o agente de ler os arquivos da demanda no Turno 1 e o obrigava a parar apenas com o Scorecard estático. O protocolo híbrido agora exige:
+  1. **Passo 1:** Executar o pipeline local determinístico (`bin/orch.js run`) em 0 tokens para gerar `.code-map/INDEX.md`, o Scorecard e a base do `.plan/PLAN.md`.
+  2. **Passo 2 (Obrigatório):** Ler cirurgicamente os arquivos-alvo da demanda (guiado por `.code-map/INDEX.md` e pelos arquivos citados pelo usuário, em qualquer stack/linguagem) e preencher a Seção **`3. Plano de Ação Técnico da Demanda`** no `.plan/PLAN.md` (único arquivo editável no Turno 1) com diagnóstico real, arquivos afetados, passos técnicos e estratégia de testes.
+  3. **Passo 3:** Apresentar resumo executivo conciso (6–10 linhas) no chat com link para `.plan/PLAN.md` e aguardar `"OK"` antes de editar qualquer código-fonte no Turno 2.
+- **Versão Dinâmica no CLI & Pipeline (`bin/orch.js` & `scripts/orch-pipeline.js`):** Versão lida automaticamente de `package.json`/`plugin.json` e nova seção explícita **`3. Plano de Ação Técnico da Demanda`** no template do `.plan/PLAN.md`, coberta por testes de regressão em `orch/test/validate.js` e `orch/test/installed-layout.check.js`.
+- **Suporte Nativo a OpenCode & ChatGPT Codex (`install.js`, `*/install.js`, `scripts/doctor.js`):** Sincronização local e global de skills completas, slash commands, prompts, subagentes e `AGENTS.md`, preservando `.agents/skills/`.
+
 ### 📋 Parte 1: Correções Estruturais, Documentação e Governança
 1. **Contagens Unificadas (11 Subagentes & 10 Skills):** Alinhados os números reais de arquivos em `agents/*.agent.md` (**11 subagentes**) e diretórios com `SKILL.md` (**10 skills** = 9 skills de domínio + comando mestre `orch`) em todo o `README.md`, `plugin.json`, `package.json`, `scripts/doctor.js` e `scripts/test-all.js`.
 2. **Versão Única Canônica (`package.json` -> Monorepo + `README.md`):** `scripts/sync-versions.js` agora propaga e valida (`--check`) a versão a partir de `package.json` para `plugin.json`, todas as 10 `<skill>/package.json` e o `README.md` (que continha referências residuais a `v2.5.1` e `v2.7.0`). `npm test` falha se qualquer arquivo divergir.

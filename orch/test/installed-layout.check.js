@@ -82,6 +82,9 @@ try {
   check('run: mensagem final e PLAN.md indicam bloqueio',
     /CONCLUÍDO COM BLOQUEIOS/.test(first.out) && /Concluído com bloqueios/.test(plan),
     tail(first.out));
+  check('run: PLAN.md inclui seção explícita para Plano de Ação Técnico da Demanda (Turno 1)',
+    /Plano de Ação Técnico da Demanda/.test(plan),
+    tail(plan));
 
   // 2. orch audit na cópia instalada
   const audit = orch(['audit', proj, '--json'], proj);

@@ -19,6 +19,7 @@
 | **Enxame de 4 Subagentes de QA em Paralelo** | `qa-crawler` (6 camadas), `qa-bruteforce` (fuzzing VM + AST), `qa-ui-palette` (tokens de cor & Dual-Theme) e `qa-button-action` (detecção de botões mortos/vazios) | `agents/qa-*.agent.md` |
 | **Despacho Híbrido para Subagentes de IA** | Gera `.code-map/ai-agents-dispatch.json` com o código já estruturado para revisão semântica paralela pelos 4 agentes de IA | `audit-code-full` |
 | **Suporte Nativo a OpenCode & ChatGPT Codex** | Sincronização automática de skills completas, slash commands (`/orch`, `/db-sentinel`, etc.), prompts, subagentes e `AGENTS.md` em `~/.codex/`, `~/.agents/`, `~/.config/opencode/` e `.opencode/` | `install.js` / `doctor.js` |
+| **Fix `/orch` (Plano Técnico Real no Turno 1)** | Remove a trava que impedia a LLM de ler os arquivos da demanda no Turno 1: agora o pipeline local roda em 0 tokens e o agente lê cirurgicamente os arquivos-alvo para gravar o Plano de Ação Técnico real no `.plan/PLAN.md` antes de pedir `OK` | `orch/SKILL.md` / `orch-pipeline.js` |
 
 ## 📦 Recursos Consolidados — Precisão Antes de Volume
 
