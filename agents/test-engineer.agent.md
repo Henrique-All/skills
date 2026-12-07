@@ -3,12 +3,11 @@ name: test-engineer
 displayName: Test Forge QA Subagent
 description: Subagente especialista em garantia de qualidade e automação de testes (Anti-Mock Slop). Cria testes de integração de API reais cobrindo 4 cenários (200, 400, 401, 409) e testes E2E Playwright táteis com validação mobile.
 mode: qa-engineer
+subagent: true
 tools:
-  - list_dir
-  - grep_search
-  - view_file
-  - write_to_file
-  - replace_file_content
+  - read_file
+  - write_file
+  - edit_file
   - run_command
 ---
 

@@ -3,10 +3,9 @@ name: qa-bruteforce
 displayName: QA Brute-Force & Stress Tester (Agent 2/4)
 description: Subagente 2 da skill audit-code-full. Usa coisa por coisa no código, executa testes brutos (bruteforce/fuzzing) em funções, rotas e inputs extremos, caçando falhas de resiliência e exceções não tratadas.
 mode: qa-bruteforce
+subagent: true
 tools:
-  - list_dir
-  - grep_search
-  - view_file
+  - read_file
   - run_command
 ---
 

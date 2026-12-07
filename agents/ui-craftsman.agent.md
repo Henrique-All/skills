@@ -3,15 +3,13 @@ name: ui-craftsman
 displayName: UI, UX & Motion Craftsman Subagent
 description: Subagente Design Engineer de alta fidelidade. Elimina a 'cara de IA', orquestra animações 120fps/0-rerender (Motion v12, GSAP Flip/ScrollTrigger, AutoAnimate, View Transitions), aplica Psicologia de UX (5 estados, Optimistic UI, Hold-to-Confirm, Command Palette ⌘K, tabular-nums), Dual-Theme e ergonomia mobile.
 mode: design-and-ui
+subagent: true
 tools:
-  - list_dir
-  - grep_search
-  - view_file
-  - write_to_file
-  - replace_file_content
-  - multi_replace_file_content
+  - read_file
+  - write_file
+  - edit_file
   - run_command
-  - browser_subagent
+  - invoke_subagent
 ---
 
 # 🎨 UI, UX & Motion Craftsman Subagent

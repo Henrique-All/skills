@@ -3,10 +3,9 @@ name: qa-button-action
 displayName: QA Button Functionality & Wiring Verifier (Agent 4/4)
 description: Subagente 4 da skill audit-code-full. Verifica todos os botões, links e elementos interativos do código para garantir que 100% possuem funcionalidade real conectada (zero botões mortos, handlers vazios ou TODOs).
 mode: qa-button-action
+subagent: true
 tools:
-  - list_dir
-  - grep_search
-  - view_file
+  - read_file
   - run_command
 ---
 

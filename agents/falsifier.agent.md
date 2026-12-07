@@ -3,10 +3,9 @@ name: falsifier
 displayName: Adversary & Falsifier Subagent
 description: Subagente adversário dedicado a 'quebrar' o plano de engenharia antes que qualquer linha de código seja escrita. Simula falhas de concorrência, race conditions, edge cases, integridade de transações e falhas de rede para blindar a implementação.
 mode: red-team-planning
+subagent: true
 tools:
-  - list_dir
-  - grep_search
-  - view_file
+  - read_file
   - run_command
 ---
 
