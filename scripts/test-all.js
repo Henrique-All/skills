@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * scripts/test-all.js - Validador Universal do Monorepo (Enterprise AI Suite v2.8.1)
+ * scripts/test-all.js - Validador Universal do Monorepo (Enterprise AI Suite v2.8.2)
  * Executa testes de integridade das skills, do Plugin oficial, dos Subagentes e dos Hooks.
  */
 
@@ -53,6 +53,9 @@ try {
 
   // Testar funcionalidade do firewall pre-command-guard.js (suíte completa)
   execSync(`node "${path.join(rootDir, 'scripts', 'test-firewall.js')}"`, { stdio: 'inherit' });
+
+  // Testar registro do firewall no Claude Code (~/.claude/settings.json com caminho absoluto)
+  execSync(`node "${path.join(rootDir, 'scripts', 'test-claude-hooks.js')}"`, { stdio: 'inherit' });
 
   // Testar segurança do instalador e seletor de versão (install.js & switch-version.js)
   execSync(`node "${path.join(rootDir, 'scripts', 'test-install-security.js')}"`, { stdio: 'inherit' });

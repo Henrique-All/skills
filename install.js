@@ -11,6 +11,7 @@
  *   node install.js --plugin-only         -> Instala exclusivamente o Plugin oficial do Antigravity
  *   node install.js --dry-run             -> Simula a instalação sem modificar ou sobrescrever arquivos
  *   node install.js --no-backup           -> Não cria pasta .bak ao atualizar instalação existente
+ *   node install.js --no-claude-hooks     -> Não registra o firewall de comandos no Claude Code
  *   node install.js --version=<tag>       -> Delega para o seletor seguro de versão remota (scripts/switch-version.js)
  */
 
@@ -19,6 +20,7 @@ const path = require('path');
 const os = require('os');
 const { execFileSync } = require('child_process');
 const { syncAgentsToTarget } = require('./scripts/lib/agent-adapters');
+const { registerClaudeFirewallHook } = require('./scripts/lib/claude-hooks');
 
 const rawArgs = process.argv.slice(2);
 const hasVersionFlag = rawArgs.some(a => a.startsWith('--version') || a === '--switch');
@@ -40,6 +42,7 @@ const isBoth = rawArgs.includes('--both') || rawArgs.includes('-b');
 const isPluginOnly = rawArgs.includes('--plugin-only');
 const isDryRun = rawArgs.includes('--dry-run');
 const noBackup = rawArgs.includes('--no-backup');
+const noClaudeHooks = rawArgs.includes('--no-claude-hooks');
 
 // Filtra apenas flags reconhecidas para repassar aos instaladores individuais (sem shell interpolation)
 const ALLOWED_SKILL_ARGS = new Set([
@@ -173,12 +176,38 @@ function deduplicateAntigravitySkills(baseSkillsDir, skillNames, label) {
   }
 }
 
+// Registra o firewall no Claude Code apontando para a cópia instalada do guard (caminho absoluto).
+function installClaudeFirewall(pluginDir, settingsPath, label) {
+  if (isPluginOnly || noClaudeHooks) return;
+  const guardPath = path.join(pluginDir, 'scripts', 'hooks', 'pre-command-guard.js');
+  if (!isDryRun && !fs.existsSync(guardPath)) {
+    console.warn(`   ⚠️  Firewall não registrado no Claude Code (${label}): ${guardPath} não foi instalado.`);
+    return;
+  }
+  try {
+    const res = registerClaudeFirewallHook(settingsPath, guardPath, { dryRun: isDryRun });
+    if (res.status === 'skipped') {
+      console.warn(`   ⚠️  Firewall não registrado no Claude Code (${label}): ${settingsPath} tem ${res.reason}. Corrija o arquivo e rode o instalador de novo.`);
+    } else if (res.status === 'dry-run') {
+      console.log(`   🔍 [DRY-RUN] Registraria o firewall (PreToolUse: Bash|PowerShell) em ${settingsPath}`);
+    } else if (res.status === 'unchanged') {
+      console.log(`   🛑 Firewall do Claude Code já registrado em ${settingsPath}`);
+    } else {
+      console.log(`   🛑 Firewall registrado no Claude Code (${label}) em ${settingsPath}`);
+    }
+  } catch (err) {
+    console.warn(`   ⚠️  Falha ao registrar o firewall no Claude Code (${label}): ${err.message}`);
+  }
+}
+
 const targetWorkspace = process.env.TARGET_WORKSPACE || process.cwd();
 let installedSkillNames = [];
 
 if (!isGlobal || isBoth) {
   const localPluginDir = path.join(targetWorkspace, '.agents', 'plugins', 'enterprise-ai-suite');
   installedSkillNames = deployAntigravityPlugin(localPluginDir, 'Workspace Local (.agents/plugins/enterprise-ai-suite)');
+  // settings.local.json: o caminho absoluto é desta máquina e não deve ir para o repositório do projeto.
+  installClaudeFirewall(localPluginDir, path.join(targetWorkspace, '.claude', 'settings.local.json'), 'projeto');
 
   if (!isDryRun && !isPluginOnly) {
     const srcAgentsDir = path.join(rootDir, 'agents');
@@ -194,6 +223,7 @@ if (isGlobal || isBoth) {
   installedSkillNames = deployAntigravityPlugin(globalPluginDir, 'Perfil Global (~/.gemini/config/plugins/enterprise-ai-suite)');
   const universalPluginDir = path.join(homeDir, '.agents', 'plugins', 'enterprise-ai-suite');
   deployAntigravityPlugin(universalPluginDir, 'Runtime Universal (~/.agents/plugins/enterprise-ai-suite)');
+  installClaudeFirewall(universalPluginDir, path.join(homeDir, '.claude', 'settings.json'), 'global');
 
   if (!isDryRun && !isPluginOnly) {
     // Sincronizar subagentes com adaptacao nativa de frontmatter por plataforma
@@ -283,6 +313,6 @@ console.log('Ambientes configurados:');
 console.log('  1. Google Antigravity: Plugin Oficial + 11 Subagentes + Hooks (Desduplicado)');
 console.log('  2. ChatGPT Codex (OpenAI): Skills e Prompts em ~/.codex/skills/, ~/.agents/skills/ e .agents/skills/');
 console.log('  3. OpenCode: Skills e Comandos em ~/.config/opencode/skills/, ~/.config/opencode/commands/ e .opencode/skills/');
-console.log('  4. Claude Code: Skills e Comandos em ~/.claude/skills/ e ~/.claude/commands/');
+console.log('  4. Claude Code: Skills e Comandos em ~/.claude/skills/ e ~/.claude/commands/ + Firewall (PreToolUse) em settings.json');
 console.log('  5. Cursor / Windsurf: Regras sincronizadas em ~/.cursor/rules/');
 console.log('===============================================================\n');
