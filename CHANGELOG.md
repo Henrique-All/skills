@@ -5,6 +5,18 @@ Todas as alterações notáveis deste projeto serão documentadas neste arquivo.
 O formato é baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/),
 e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
+## [2.8.2] - 2026-12-22 — 🛑 Firewall de Comandos Ativo no Claude Code
+
+### 🐛 Corrigido
+- **Firewall não bloqueava nada no Claude Code (`scripts/hooks/pre-command-guard.js`):** o Claude Code chama a ferramenta de terminal de `Bash`, mas `SUPPORTED_TOOLS` só tinha `bash` minúsculo, então `rm -rf ~` passava. Os nomes agora são comparados sem diferenciar maiúsculas, e `PowerShell` também é coberto.
+- **Resposta de bloqueio no formato do Claude Code:** com payload do Claude Code (`hook_event_name`, `tool_name`, `tool_input`), o bloqueio sai como `hookSpecificOutput.permissionDecision: "deny"` com motivo, código de saída 2 e motivo no stderr. A liberação não imprime nada (o fluxo normal de permissões continua valendo). O formato do Antigravity (`{ decision, reason }`) continua igual.
+- **Hook nunca era registrado no Claude Code (`install.js` + `scripts/lib/claude-hooks.js`):** o `hooks.json` da raiz é do Antigravity e o Claude Code não o lê. O instalador agora registra o `PreToolUse` em `~/.claude/settings.json` (`--global`) ou `.claude/settings.local.json` (local), com caminho absoluto para a cópia instalada do guard. Assim, um projeto aberto com um `scripts/hooks/pre-command-guard.js` próprio não roda no lugar do firewall. O registro é idempotente, remove o registro antigo com caminho relativo, preserva outros hooks e configurações, guarda `settings.json.bak` e não toca em arquivo com JSON inválido. Nova flag `--no-claude-hooks`.
+- **`hooks.json`:** matcher do `PreToolUse` inclui `Bash` e `PowerShell`.
+
+### 🧪 Testes
+- `scripts/test-firewall.js`: todos os casos de bloqueio e liberação repetidos com payload do Claude Code (`Bash` e `PowerShell`), protocolo de saída (exit 2 + `deny`, liberação silenciosa), formato do Antigravity preservado e matcher do `hooks.json`.
+- Novo `scripts/test-claude-hooks.js` (rodado pelo `npm test`): registro do hook, idempotência, preservação do `settings.json`, JSON inválido, `--dry-run`, instalação global real em HOME temporário e bloqueio de `rm -rf ~` a partir de outro projeto.
+
 ## [2.8.1] - 2026-11-09 — 🛡️ Auditoria Geral de Engenharia, Hardening de Segurança, Isolamento VM, Unificação de Versões & Higiene do Monorepo
 
 ### 🐛 Fix Crítico no `/orch` (Plano de Ação Técnico Real no Turno 1) & Suporte OpenCode / ChatGPT Codex
