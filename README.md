@@ -15,7 +15,7 @@
 
 | Recurso | O que resolve | Onde |
 | :--- | :--- | :--- |
-| **Nova Skill `design-studio` (`orch studio`)** 🆕 | Co-piloto interativo de planejamento visual (Skill + Studio Local Ao Vivo em `127.0.0.1:4173`): audita a tela atual do projeto (`📷 Atual`), abre 3 direções de nível produção (A/B/C com `customCss` + Google Fonts + SVG), Live Sync via SSE, escuta ativa do chat/pinos (`wait-feedback`), pinos estilo Figma (`C`), Mixer A/B/C, histórico `v1/v2/v3` e exportação `.design/DESIGN_SYSTEM.md` + Tailwind v4 `@theme` | `design-studio` / `design-director.agent.md` |
+| **Nova Skill `design-studio` (`orch studio`)** 🆕 | Planejamento visual ao vivo em `127.0.0.1:4173`: a IA estuda a tela e a marca do projeto, desenha até 3 direções em HTML real, confere cada uma com prints e medições (`review`) e revisa com você por comentários feitos sobre o design. Inclui comparação, Mix, versões e exportação de tokens lidos do HTML aprovado | `design-studio` / `design-director.agent.md` |
 | **Firewall de Comandos Ativo no Claude Code** | Bloqueio nativo de comandos destrutivos na ferramenta `Bash`/`PowerShell` do Claude Code (`PreToolUse` registrado automaticamente em `~/.claude/settings.json` com caminho absoluto) | `scripts/hooks/pre-command-guard.js` / `claude-hooks.js` |
 | **Nova Skill `audit-code-full` (`orch qa`)** | QA 360° que percorre todo o código, executa fuzzing brute-force isolado em subprocesso `node:vm`, valida paleta de cores UI, testa se todos os botões têm ação real e gera o `.code-map/INDEX.md` completo ao final | `audit-code-full` |
 | **Enxame de 4 Subagentes de QA em Paralelo** | `qa-crawler` (6 camadas), `qa-bruteforce` (fuzzing VM + AST), `qa-ui-palette` (tokens de cor & Dual-Theme) e `qa-button-action` (detecção de botões mortos/vazios) | `agents/qa-*.agent.md` |
@@ -141,7 +141,7 @@ Você pode acionar as ferramentas tanto por **linguagem natural** quanto diretam
 | :--- | :--- | :--- |
 | **`/orch`** ⭐ | **Comando Geral Mestre:** Orquestração completa das 11 skills | `/orch Implemente o checkout com Pix, Prisma e adaptação mobile` |
 | **`/orch --fast`** ⚡ | **Execução Cirúrgica Direta:** Rota A sem travas e com diffs atômicos | `/orch --fast Corrija a tipagem de retorno do controller de tickets` |
-| **`/design-studio`** (`orch studio`) 🎨 🆕 | **Co-Piloto de Design Ao Vivo:** Studio local com 3 direções A/B/C, pinos estilo Figma (`C`), Mixer A/B/C, versões `v1/v2/v3` e exportação Tailwind v4 | `/design-studio Planeje o visual da landing page do meu SaaS` |
+| **`/design-studio`** (`orch studio`) 🎨 🆕 | **Design ao vivo:** até 3 direções em HTML real, conferidas com prints, comentários sobre o design (`C`), Mix, versões e exportação Tailwind v4 | `/design-studio Planeje o visual da landing page do meu SaaS` |
 | **`/audit-code-full`** (`orch qa`) 🆕 | **QA Brute-Force 360°:** 4 agentes paralelos (crawler, VM fuzzing, UI palette, botões) + `.code-map/INDEX.md` | `/audit-code-full Execute a varredura QA 360° no projeto` |
 | **`/frontend-craftsman`** | Design Engineering sem cara de IA (Framer Motion / Tailwind v4) | `/frontend-craftsman Crie a tela de faturamento com paleta Linear` |
 | **`/mobile-converter`** | Converter tela desktop para mobile nativo (Bottom Sheets / 44px+) | `/mobile-converter Adapte a tabela de pedidos para cards no mobile` |
@@ -176,7 +176,7 @@ O **Enterprise AI Suite** possui arquitetura de **dupla camada de acionamento**:
 
 | Skill | Cobertura / Verificação | Foco Principal | Maior Diferencial Prático |
 | :--- | :---: | :--- | :--- |
-| **[`design-studio`](#11--design-studio)** 🆕 | **Live Studio + A/B/C + Pinos** | **Co-Design Interativo Ao Vivo** | Servidor local com Live Sync SSE, pinos estilo Figma (`C`), Mixer de seções A/B/C, histórico `v1/v2/v3` e exportação `.design/DESIGN_SYSTEM.md` + Tailwind v4 `@theme`. |
+| **[`design-studio`](#11--design-studio)** 🆕 | **Studio local + Review com prints** | **Design ao vivo** | Direções em HTML real, conferência visual nos dois temas e no celular, comentários sobre o design, Mix de seções, versões e exportação `.design/DESIGN_SYSTEM.md` + Tailwind v4 `@theme`. |
 | **[`hybrid-orchestrator`](#1--hybrid-orchestrator)** | **5 Vetores + Rollback** | **Governança & Execução Cirúrgica** | Trava de Permissão em 2 Turnos anti-drift + Snapshot git stash + Falsifier adversário com estresse (`falsify.js`). |
 | **[`frontend-craftsman`](#2--frontend-craftsman)** | **UX + Dual-Theme** | **Design Engineering & Anti-AI Slop** | Previne vícios visuais genéricos, molas Framer Motion, preview visual instantâneo HTML, Tailwind v4 (@theme) e `craft-audit.js`. |
 | **[`mobile-converter`](#3--mobile-converter)** | **Score 0–100 + Autofix** | **Adaptação Mobile de Alta Fidelidade** | Metamorfose Tabela ➔ Cards, Bottom Sheets com swipe `drag="y"`, Bottom Nav, simulador interativo e `mobile-audit.js --fix`. |
@@ -294,10 +294,11 @@ O monorepo conta com firewall determinístico de comandos no SO (`pre-command-gu
 - Consolidação automática em `.code-map/INDEX.md`, `.code-map/full-audit-report.json` e `.code-map/ai-agents-dispatch.json`.
 
 ### 11. 🎨 `design-studio`
-- **Skill + Studio Visual Local Ao Vivo (`npm run studio` / `orch studio`):** Servidor Node.js zero-dependência em `127.0.0.1:4173` com Live Sync via SSE (atualização instantânea sem F5 quando a IA edita `.design/state.json`);
-- **Revisão Visual Estilo Figma:** Modo **Apontar & Comentar (`C`)** para clicar em qualquer elemento da página e pinar feedback (`❌ Não gostei`, `💡 Ideia`, `🎨 Estilo`, `✅ Gostei`) + painel de chat integrado conectado ao fluxo da IA (`.design/feedback.json`);
-- **Comparador A/B/C, Mixer & Histórico de Versões:** Explore 3 direções visuais em Light/Dark e Desktop/Tablet/Mobile, misture seções entre A/B/C e compare `v1` vs versão atual lado a lado;
-- **Exportação Completa (`.design/`):** Gera `.design/DESIGN_SYSTEM.md`, `.design/tokens.json`, `.design/tokens.css` (CSS Variables + Tailwind CSS v4 `@theme`) e `.design/approved-prototype.html`.
+- **Direções em HTML real:** a IA parte do projeto (tela, marca, dados) e escreve `.design/directions/{A,B,C}.html`. O arquivo é a fonte da verdade de layout e tokens;
+- **Conferência antes de mostrar:** `studio-cli.js review` tira prints em claro/escuro e desktop/celular e mede contraste, estouro de largura, sobreposição e erros de console;
+- **Studio local (`npm run studio` / `orch studio`):** comentários sobre o próprio design (`C`), prévia em 1440/820/390px, comparação lado a lado, edição de tokens, Mix de seções e versões;
+- **Exportação fiel (`.design/`):** `DESIGN_SYSTEM.md`, `tokens.json`, `tokens.css` (variáveis CSS + Tailwind v4 `@theme`) e `approved-prototype.html`, todos lidos do HTML aprovado;
+- **Isolamento:** servidor só em `127.0.0.1`, com checagem de Host e origem; os protótipos rodam em sandbox, sem acesso à API.
 
 ---
 

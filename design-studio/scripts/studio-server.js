@@ -1,13 +1,12 @@
 #!/usr/bin/env node
 /**
- * design-studio/scripts/studio-server.js
- * Servidor Local Interativo (Zero Dependências) do Design Studio Co-Pilot.
- * - Vinculado estritamente a 127.0.0.1 (Zero-Trust)
- * - Live Sync via Server-Sent Events (/api/events) assistindo .design/state.json
- * - API REST para Pinos estilo Figma, Chat ao Vivo, Tokens, Mix A/B/C, Versões e Exportação
+ * studio-server.js — servidor local do Design Studio (0 dependências).
  *
- * Uso:
- *   node design-studio/scripts/studio-server.js [projectDir] [--port=4173] [--name="Meu Site"] [--no-open]
+ * Segurança: escuta só em 127.0.0.1, confere Host (DNS rebinding) e só aceita alterações
+ * vindas da própria página do Studio. Os protótipos rodam isolados (CSP sandbox), sem acesso
+ * à API: o que chega ali vira instrução para a IA.
+ *
+ * Uso: node studio-server.js [projectDir] [--port=4173] [--name="Meu projeto"] [--no-open]
  */
 
 'use strict';
@@ -16,392 +15,264 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
-const {
-  makeId,
-  getDesignDir,
-  getDirectionsDir,
-  getDirectionFilePath,
-  loadState,
-  saveState,
-  writeRoundTrigger,
-  renderCanvasHtml,
-  createSnapshot,
-  exportApprovedArtifacts
-} = require('./lib/studio-core');
+const core = require('./lib/studio-core');
+const { FONT_CATALOG } = require('./lib/html-doc');
 
-const MAX_BODY_BYTES = 512 * 1024;
-const ALLOWED_PIN_TYPES = new Set(['dislike', 'idea', 'style', 'approve']);
-const ALLOWED_DIRECTIONS = new Set(['A', 'B', 'C', 'MIX', 'CURRENT']);
-const ALLOWED_DENSITIES = new Set(['compact', 'balanced', 'editorial']);
+const MAX_BODY_BYTES = 256 * 1024;
+const PIN_TYPES = new Set(['dislike', 'idea', 'style', 'approve']);
 
-function readJsonBody(req) {
-  return new Promise((resolve, reject) => {
-    let total = 0;
-    const chunks = [];
-    req.on('data', (chunk) => {
-      total += chunk.length;
-      if (total > MAX_BODY_BYTES) {
-        reject(new Error('PAYLOAD_TOO_LARGE'));
-        req.destroy();
-        return;
-      }
-      chunks.push(chunk);
-    });
-    req.on('end', () => {
-      const raw = Buffer.concat(chunks).toString('utf-8').trim();
-      if (!raw) return resolve({});
-      try {
-        resolve(JSON.parse(raw));
-      } catch {
-        reject(new Error('INVALID_JSON'));
-      }
-    });
-    req.on('error', reject);
+const PREVIEW_CDN = 'https://cdn.tailwindcss.com https://cdn.jsdelivr.net https://unpkg.com';
+const PREVIEW_CSP = [
+  'sandbox allow-scripts allow-forms allow-modals',
+  "default-src 'none'",
+  `script-src 'unsafe-inline' 'unsafe-eval' ${PREVIEW_CDN}`,
+  "style-src 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net https://unpkg.com",
+  'font-src https://fonts.gstatic.com https://cdn.jsdelivr.net data:',
+  'img-src data: blob: https:',
+  'media-src data: blob: https:',
+  "frame-src 'self'",
+  "form-action 'none'",
+  "frame-ancestors 'self'"
+].join('; ');
+const STUDIO_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'self'; frame-src 'self'; base-uri 'none'; frame-ancestors 'none'";
+
+class HttpError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+async function readJsonBody(req) {
+  const chunks = [];
+  let total = 0;
+  for await (const chunk of req) {
+    total += chunk.length;
+    if (total > MAX_BODY_BYTES) throw new HttpError(413, 'Conteúdo grande demais (limite de 256 KB).');
+    chunks.push(chunk);
+  }
+  const raw = Buffer.concat(chunks).toString('utf-8').trim();
+  let body;
+  try { body = raw ? JSON.parse(raw) : {}; } catch { throw new HttpError(400, 'JSON inválido.'); }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) throw new HttpError(400, 'JSON inválido.');
+  return body;
+}
+
+function assertLocalRequest(req) {
+  const { host = '', origin } = req.headers;
+  if (!/^(127\.0\.0\.1|localhost)(:\d+)?$/i.test(host)) throw new HttpError(403, 'Host não permitido.');
+  if (req.method === 'GET') return;
+  if (origin !== undefined && origin !== `http://${host}`) throw new HttpError(403, 'Origem não permitida.');
+  if (!/^application\/json\b/i.test(req.headers['content-type'] || '')) throw new HttpError(415, 'Envie application/json.');
+}
+
+const str = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
+const pct = (v) => (Number.isFinite(Number(v)) ? Math.min(Math.max(Number(v), 0), 100) : 50);
+
+function send(res, status, type, body, extra = {}) {
+  res.writeHead(status, {
+    'Content-Type': `${type}; charset=utf-8`,
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer',
+    ...extra
   });
-}
-
-function setSecurityHeaders(res, contentType, isPreview = false) {
-  res.setHeader('Content-Type', contentType);
-  res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
-  res.setHeader('Referrer-Policy', 'no-referrer');
-  res.setHeader(
-    'Content-Security-Policy',
-    isPreview
-      ? "default-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.tailwindcss.com https://unpkg.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: https:; frame-src 'self';"
-      : "default-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; frame-src 'self'; img-src 'self' data: https:;"
-  );
-}
-
-function sendJson(res, status, data) {
-  setSecurityHeaders(res, 'application/json; charset=utf-8');
-  res.statusCode = status;
-  res.end(JSON.stringify(data));
+  res.end(body);
 }
 
 function createStudioServer(projectDir, options = {}) {
-  const targetDir = path.resolve(projectDir || process.cwd());
-  const projectName = options.projectName || path.basename(targetDir) || 'Meu Site';
-  const uiHtmlPath = path.join(__dirname, 'studio-ui.html');
+  const target = path.resolve(projectDir || process.cwd());
+  core.loadState(target, options.projectName);
+  fs.mkdirSync(core.getDirectionsDir(target), { recursive: true });
 
-  // Inicializa .design/state.json caso ainda não exista
-  loadState(targetDir, projectName);
-
-  const sseClients = new Set();
-  let lastInternalWriteAt = 0;
-
-  function broadcastUpdate() {
-    const payload = `event: state-updated\ndata: ${JSON.stringify({ ts: Date.now() })}\n\n`;
-    for (const client of sseClients) {
-      try { client.write(payload); } catch { sseClients.delete(client); }
-    }
-  }
-
-  function persistState(state) {
-    lastInternalWriteAt = Date.now();
-    saveState(targetDir, state);
-  }
-
-  // Observa alterações externas feitas pela IA em .design/state.json E .design/directions/*.html para Live Reload sem F5
-  const designDir = getDesignDir(targetDir);
-  const directionsDir = getDirectionsDir(targetDir);
-  let watcher = null;
-  let dirWatcher = null;
-  let debounceTimer = null;
-  const triggerLiveBroadcast = () => {
-    clearTimeout(debounceTimer);
-    debounceTimer = setTimeout(broadcastUpdate, 120);
+  const clients = new Set();
+  const broadcast = (event, data = {}) => {
+    for (const c of clients) c.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
   };
-  try {
-    fs.mkdirSync(directionsDir, { recursive: true });
-    watcher = fs.watch(designDir, (_event, filename) => {
-      if (filename && filename !== 'state.json') return;
-      if (Date.now() - lastInternalWriteAt < 250) return;
-      triggerLiveBroadcast();
-    });
-    dirWatcher = fs.watch(directionsDir, (_event, filename) => {
-      if (filename && !filename.endsWith('.html')) return;
-      triggerLiveBroadcast();
-    });
-  } catch {
-    // Fallback silencioso se o SO não suportar fs.watch no diretório
-  }
 
-  const server = http.createServer(async (req, res) => {
-    const parsedUrl = new URL(req.url || '/', 'http://127.0.0.1');
-    const pathname = parsedUrl.pathname;
-    const method = (req.method || 'GET').toUpperCase();
+  const view = () => {
+    const state = core.loadState(target);
+    const directions = core.describeDirections(target);
+    return {
+      ...state,
+      directions,
+      mix: core.resolveMix(state, directions),
+      delivered: !core.hasUndelivered(state),
+      listening: core.isListening(target),
+      fontCatalog: Object.keys(FONT_CATALOG)
+    };
+  };
 
-    try {
-      // 1. UI Principal do Studio
-      if (method === 'GET' && pathname === '/') {
-        const html = fs.readFileSync(uiHtmlPath, 'utf-8');
-        setSecurityHeaders(res, 'text/html; charset=utf-8');
-        res.statusCode = 200;
-        res.end(html);
-        return;
-      }
+  // "state" atualiza a lateral; "design" recarrega o preview.
+  const timers = {};
+  const notify = (event, collect) => {
+    clearTimeout(timers[event]);
+    timers[event] = setTimeout(() => broadcast(event, collect ? collect() : {}), 100);
+  };
+  const changed = new Set();
+  const watchers = [
+    fs.watch(core.getDesignDir(target), (_e, file) => { if (!file || file === 'state.json') notify('state'); }),
+    fs.watch(core.getDirectionsDir(target), (_e, file) => {
+      if (file && !file.endsWith('.html')) return;
+      changed.add(file ? file.replace(/\.html$/, '').toUpperCase() : 'ALL');
+      notify('design', () => { const files = [...changed]; changed.clear(); return { files }; });
+    })
+  ];
+  for (const w of watchers) w.on('error', () => {});
 
-      // 2. Stream SSE (Live Reload quando a IA altera o design)
-      if (method === 'GET' && pathname === '/api/events') {
-        res.writeHead(200, {
-          'Content-Type': 'text/event-stream; charset=utf-8',
-          'Cache-Control': 'no-cache',
-          Connection: 'keep-alive',
-          'X-Content-Type-Options': 'nosniff'
-        });
-        res.write(': connected\n\n');
-        sseClients.add(res);
-        req.on('close', () => sseClients.delete(res));
-        return;
-      }
-
-      // 3. Estado atual (sinaliza automaticamente se .design/directions/current.html existe)
-      if (method === 'GET' && pathname === '/api/state') {
-        const currentState = loadState(targetDir, projectName);
-        const currentRefFile = getDirectionFilePath(targetDir, 'CURRENT');
-        if (currentRefFile && fs.existsSync(currentRefFile) && !currentState.currentReferenceHtml) {
-          currentState.currentReferenceHtml = '__FILE__';
-        }
-        return sendJson(res, 200, currentState);
-      }
-
-      if (method === 'PATCH' && pathname === '/api/state') {
-        const body = await readJsonBody(req);
-        const state = loadState(targetDir, projectName);
-        if (body.activeDirection && ALLOWED_DIRECTIONS.has(body.activeDirection)) {
-          state.activeDirection = body.activeDirection;
-        }
-        if (body.activeTheme === 'light' || body.activeTheme === 'dark') {
-          state.activeTheme = body.activeTheme;
-        }
-        if (typeof body.projectName === 'string' && body.projectName.trim()) {
-          state.projectName = body.projectName.trim().slice(0, 80);
-        }
-        persistState(state);
-        return sendJson(res, 200, state);
-      }
-
-      // 4. Preview HTML da Direção A / B / C / MIX / CURRENT ou Versão Histórica
-      if (method === 'GET' && pathname.startsWith('/api/preview/')) {
-        const rawDir = decodeURIComponent(pathname.slice('/api/preview/'.length)).toUpperCase();
-        const dirId = ALLOWED_DIRECTIONS.has(rawDir) ? rawDir : 'A';
-        const theme = parsedUrl.searchParams.get('theme') === 'light' ? 'light' : 'dark';
-        const version = parsedUrl.searchParams.get('version') || null;
-        const interactive = parsedUrl.searchParams.get('interactive') === '1';
-        const state = loadState(targetDir, projectName);
-        const html = renderCanvasHtml(state, { projectDir: targetDir, direction: dirId, theme, version, interactive });
-        setSecurityHeaders(res, 'text/html; charset=utf-8', true);
-        res.statusCode = 200;
-        res.end(html);
-        return;
-      }
-
-      // 5. Pinos estilo Figma
-      if (method === 'POST' && pathname === '/api/pins') {
-        const body = await readJsonBody(req);
-        const text = typeof body.text === 'string' ? body.text.trim() : '';
-        if (!text) return sendJson(res, 400, { error: 'Comentário do pino é obrigatório.' });
-        const state = loadState(targetDir, projectName);
-        if (!Array.isArray(state.pins)) state.pins = [];
-        const pin = {
-          id: makeId('pin'),
-          direction: ALLOWED_DIRECTIONS.has(body.direction) ? body.direction : (state.activeDirection || 'A'),
-          version: `v${(state.versions || []).length || 1}`,
-          type: ALLOWED_PIN_TYPES.has(body.type) ? body.type : 'idea',
-          section: String(body.section || 'page').slice(0, 60),
-          selector: String(body.selector || 'body').slice(0, 140),
-          elementLabel: String(body.elementLabel || 'Elemento').slice(0, 120),
-          xPct: Number.isFinite(Number(body.xPct)) ? Number(body.xPct) : 50,
-          yPct: Number.isFinite(Number(body.yPct)) ? Number(body.yPct) : 50,
-          text: text.slice(0, 1000),
+  const routes = {
+    'PATCH /api/state': (body) => core.updateState(target, (s) => {
+      if (core.VIEW_IDS.includes(body.activeDirection)) s.activeDirection = body.activeDirection;
+      if (['light', 'dark'].includes(body.activeTheme)) s.activeTheme = body.activeTheme;
+    }),
+    'POST /api/pins': (body) => {
+      const text = str(body.text, 2000);
+      if (!text && body.type !== 'approve') throw new HttpError(400, 'Escreva o comentário.');
+      core.updateState(target, (s) => {
+        s.pins.push({
+          id: core.makeId('pin'),
+          direction: core.VIEW_IDS.includes(body.direction) ? body.direction : s.activeDirection,
+          type: PIN_TYPES.has(body.type) ? body.type : 'idea',
+          section: str(body.section, 60) || 'página',
+          selector: str(body.selector, 400),
+          elementLabel: str(body.elementLabel, 120) || 'elemento',
+          xPct: pct(body.xPct),
+          yPct: pct(body.yPct),
+          text: text || 'Gostei, manter assim.',
           status: 'open',
           aiReply: '',
           createdAt: new Date().toISOString()
-        };
-        state.pins.push(pin);
-        persistState(state);
-        return sendJson(res, 201, state);
-      }
-
-      if (pathname.startsWith('/api/pins/') && (method === 'PATCH' || method === 'DELETE')) {
-        const pinId = decodeURIComponent(pathname.slice('/api/pins/'.length));
-        const state = loadState(targetDir, projectName);
-        if (!Array.isArray(state.pins)) state.pins = [];
-        if (method === 'DELETE') {
-          state.pins = state.pins.filter((p) => p.id !== pinId);
-          persistState(state);
-          return sendJson(res, 200, state);
-        }
-        const body = await readJsonBody(req);
-        const target = state.pins.find((p) => p.id === pinId);
-        if (!target) return sendJson(res, 404, { error: 'Pino não encontrado.' });
-        if (body.status === 'open' || body.status === 'resolved') target.status = body.status;
-        if (typeof body.aiReply === 'string') target.aiReply = body.aiReply.slice(0, 500);
-        persistState(state);
-        return sendJson(res, 200, state);
-      }
-
-      // 6. Chat de Design integrado (Bridge ao vivo: acorda wait-feedback imediatamente)
-      if (method === 'POST' && pathname === '/api/chat') {
-        const body = await readJsonBody(req);
-        const text = typeof body.text === 'string' ? body.text.trim() : '';
-        if (!text) return sendJson(res, 400, { error: 'Mensagem vazia.' });
-        const state = loadState(targetDir, projectName);
-        if (!Array.isArray(state.messages)) state.messages = [];
-        const role = body.role === 'assistant' ? 'assistant' : 'user';
-        state.messages.push({
-          id: makeId('msg'),
-          role,
-          text: text.slice(0, 2000),
-          createdAt: new Date().toISOString(),
-          round: state.round || 1
         });
-        if (role === 'user') {
-          state.waitingForAi = true;
-          state.triggerSeq = (state.triggerSeq || 0) + 1;
-          persistState(state);
-          writeRoundTrigger(targetDir, state, text);
-        } else {
-          state.waitingForAi = false;
-          persistState(state);
-          broadcastUpdate();
+      });
+      return 201;
+    },
+    'POST /api/round': (body) => {
+      const text = str(body.text, 4000);
+      const state = core.loadState(target);
+      if (!text && !state.pins.some((p) => p.status !== 'resolved')) throw new HttpError(400, 'Escreva uma mensagem ou deixe um comentário no design.');
+      core.sendRound(target, text);
+      return 201;
+    },
+    'POST /api/tokens': (body) => core.setToken(target, {
+      direction: body.direction, theme: body.theme, name: str(body.name, 80), value: str(body.value, 201)
+    }),
+    'POST /api/mix': (body) => {
+      const directions = core.describeDirections(target);
+      core.updateState(target, (s) => {
+        if (core.DIRECTION_IDS.includes(body.base)) s.mixBase = body.base;
+        const incoming = body.sections && typeof body.sections === 'object' ? body.sections : {};
+        for (const sec of core.resolveMix(s, directions).sections) {
+          const from = Object.hasOwn(incoming, sec.id) ? incoming[sec.id] : undefined;
+          if (from === 'NONE' || sec.options.includes(from)) s.mixMap[sec.id] = from;
         }
-        return sendJson(res, 201, state);
-      }
-
-      // 7. Empacotar rodada para o Chat da IA (e acordar wait-feedback)
-      if (method === 'POST' && pathname === '/api/send-round') {
-        const state = loadState(targetDir, projectName);
-        const currentRound = state.round || 1;
-        state.waitingForAi = true;
-        state.triggerSeq = (state.triggerSeq || 0) + 1;
-        persistState(state);
-        const lastUserMsg = (state.messages || []).filter((m) => m.role === 'user').slice(-1)[0]?.text || '';
-        writeRoundTrigger(targetDir, state, lastUserMsg);
-        const openCount = (state.pins || []).filter((p) => p.status !== 'resolved').length;
-        const promptTrigger = `/design-studio revisar rodada #${currentRound} (.design/feedback.json — ${openCount} pino(s) aberto(s))`;
-        return sendJson(res, 200, { ok: true, round: currentRound, openPins: openCount, waitingForAi: true, promptTrigger });
-      }
-
-      // 8. Ajustes de Tokens ao Vivo
-      if (method === 'POST' && pathname === '/api/tokens') {
-        const body = await readJsonBody(req);
-        const state = loadState(targetDir, projectName);
-        const dirKey = body.direction && state.directions[body.direction] ? body.direction : 'A';
-        const patch = body.patch && typeof body.patch === 'object' ? body.patch : {};
-        const tokens = state.directions[dirKey].tokens;
-        if (typeof patch.accent === 'string' && /^#[0-9a-fA-F]{6}$/.test(patch.accent)) {
-          tokens.accent = patch.accent;
-        }
-        if (typeof patch.fontPairing === 'string' && patch.fontPairing.length <= 40) {
-          tokens.fontPairing = patch.fontPairing;
-        }
-        if (Number.isFinite(Number(patch.radius))) {
-          tokens.radius = Math.max(0, Math.min(24, Number(patch.radius)));
-        }
-        if (ALLOWED_DENSITIES.has(patch.density)) {
-          tokens.density = patch.density;
-        }
-        persistState(state);
-        return sendJson(res, 200, state);
-      }
-
-      // 9. Mixer de Seções A/B/C
-      if (method === 'POST' && pathname === '/api/mix') {
-        const body = await readJsonBody(req);
-        const state = loadState(targetDir, projectName);
-        const incoming = body.mixMap && typeof body.mixMap === 'object' ? body.mixMap : {};
-        const nextMix = { ...(state.mixMap || {}) };
-        for (const sec of ['navbar', 'hero', 'features', 'pricing', 'footer']) {
-          if (incoming[sec] && ['A', 'B', 'C'].includes(incoming[sec])) {
-            nextMix[sec] = incoming[sec];
-          }
-        }
-        state.mixMap = nextMix;
-        if (body.activate) state.activeDirection = 'MIX';
-        persistState(state);
-        return sendJson(res, 200, state);
-      }
-
-      // 10. Snapshot de versão histórica (v1, v2, v3...)
-      if (method === 'POST' && pathname === '/api/snapshot') {
-        const body = await readJsonBody(req);
-        const label = typeof body.label === 'string' ? body.label.trim().slice(0, 80) : undefined;
-        const snapshot = createSnapshot(targetDir, label);
-        return sendJson(res, 201, { ok: true, snapshot });
-      }
-
-      // 11. Exportar contrato visual aprovado (DESIGN_SYSTEM.md + tokens.json + tokens.css + approved-prototype.html)
-      if (method === 'POST' && pathname === '/api/export') {
-        const files = exportApprovedArtifacts(targetDir);
-        return sendJson(res, 200, { ok: true, files });
-      }
-
-      sendJson(res, 404, { error: 'Rota não encontrada no Design Studio.' });
-    } catch (err) {
-      if (err && err.message === 'PAYLOAD_TOO_LARGE') {
-        return sendJson(res, 413, { error: 'Payload excede o limite de 256 KB.' });
-      }
-      if (err && err.message === 'INVALID_JSON') {
-        return sendJson(res, 400, { error: 'JSON inválido.' });
-      }
-      sendJson(res, 500, { error: 'Erro interno no Design Studio.' });
+        s.activeDirection = 'MIX';
+      });
     }
+  };
+
+  async function handle(req, res) {
+    assertLocalRequest(req);
+    const url = new URL(req.url, 'http://127.0.0.1');
+    const key = `${req.method} ${url.pathname}`;
+    const json = (status, data) => send(res, status, 'application/json', JSON.stringify(data));
+
+    if (key === 'GET /') {
+      return send(res, 200, 'text/html', fs.readFileSync(path.join(__dirname, 'studio-ui.html')), { 'Content-Security-Policy': STUDIO_CSP });
+    }
+    if (key === 'GET /api/events') {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache' });
+      res.write(': ok\n\n');
+      clients.add(res);
+      req.on('close', () => clients.delete(res));
+      return undefined;
+    }
+    if (key === 'GET /api/state') return json(200, view());
+    if (key === 'GET /api/listening') return json(200, { listening: core.isListening(target) });
+
+    if (req.method === 'GET' && url.pathname.startsWith('/api/preview/')) {
+      const id = url.pathname.slice('/api/preview/'.length).toUpperCase();
+      if (!core.VIEW_IDS.includes(id)) throw new HttpError(404, 'Direção não encontrada.');
+      const html = core.renderPreview(target, {
+        id,
+        theme: url.searchParams.get('theme') === 'dark' ? 'dark' : 'light',
+        version: url.searchParams.get('version'),
+        interactive: url.searchParams.get('interactive') === '1'
+      });
+      return send(res, 200, 'text/html', html, { 'Content-Security-Policy': PREVIEW_CSP });
+    }
+
+    const pinId = req.method !== 'GET' && url.pathname.startsWith('/api/pins/') ? url.pathname.slice('/api/pins/'.length) : null;
+    if (pinId && ['PATCH', 'DELETE'].includes(req.method)) {
+      const body = await readJsonBody(req);
+      core.updateState(target, (s) => {
+        const pin = s.pins.find((p) => p.id === pinId);
+        if (!pin) throw new HttpError(404, 'Comentário não encontrado.');
+        if (req.method === 'DELETE') s.pins = s.pins.filter((p) => p !== pin);
+        else if (['open', 'resolved'].includes(body.status)) pin.status = body.status;
+      });
+      return json(200, view());
+    }
+    if (key === 'POST /api/snapshot') {
+      const body = await readJsonBody(req);
+      const snapshot = core.createSnapshot(target, str(body.label, 80));
+      return json(201, { ...view(), snapshot });
+    }
+    if (key === 'POST /api/export') {
+      await readJsonBody(req);
+      return json(200, core.exportApprovedArtifacts(target));
+    }
+    if (Object.hasOwn(routes, key)) {
+      const body = await readJsonBody(req);
+      const status = routes[key](body);
+      return json(status === 201 ? 201 : 200, view());
+    }
+    throw new HttpError(404, 'Rota não encontrada.');
+  }
+
+  const server = http.createServer((req, res) => {
+    handle(req, res).catch((err) => {
+      const status = err instanceof HttpError ? err.status : err instanceof core.StudioError ? 409 : 500;
+      if (status === 500) console.error(err);
+      if (res.headersSent) { res.destroy(); return; }
+      send(res, status, 'application/json', JSON.stringify({
+        error: status === 500 ? 'Erro interno no Design Studio.' : err.message,
+        ...(err instanceof core.StudioError ? err.details : {})
+      }), status === 413 ? { Connection: 'close' } : {});
+    });
   });
 
-  server.on('close', () => {
-    if (watcher) {
-      try { watcher.close(); } catch {}
-    }
-    if (dirWatcher) {
-      try { dirWatcher.close(); } catch {}
-    }
-    for (const client of sseClients) {
-      try { client.end(); } catch {}
-    }
-    sseClients.clear();
-  });
-
+  const closeServer = server.close.bind(server);
+  server.close = (cb) => {
+    for (const w of watchers) w.close();
+    for (const t of Object.values(timers)) clearTimeout(t);
+    for (const c of clients) c.end();
+    return closeServer(cb);
+  };
   return server;
 }
 
 function openBrowser(url) {
-  try {
-    if (process.platform === 'win32') {
-      spawn('cmd', ['/c', 'start', '', url], { detached: true, stdio: 'ignore' }).unref();
-    } else if (process.platform === 'darwin') {
-      spawn('open', [url], { detached: true, stdio: 'ignore' }).unref();
-    } else {
-      spawn('xdg-open', [url], { detached: true, stdio: 'ignore' }).unref();
-    }
-  } catch {
-    // Ignora caso ambiente headless não possua navegador
-  }
+  const [cmd, args] = process.platform === 'win32' ? ['cmd', ['/c', 'start', '', url]]
+    : process.platform === 'darwin' ? ['open', [url]] : ['xdg-open', [url]];
+  const child = spawn(cmd, args, { detached: true, stdio: 'ignore' });
+  child.on('error', () => {}); // sem navegador (ambiente remoto): a URL já foi impressa
+  child.unref();
 }
 
 if (require.main === module) {
   const args = process.argv.slice(2);
-  const targetArg = args.find((a) => !a.startsWith('--'));
-  const portArg = args.find((a) => a.startsWith('--port='));
-  const nameArg = args.find((a) => a.startsWith('--name='));
-  const noOpen = args.includes('--no-open');
-
-  const port = portArg ? parseInt(portArg.split('=')[1], 10) : 4173;
-  const projectDir = targetArg ? path.resolve(targetArg) : process.cwd();
-  const projectName = nameArg ? nameArg.split('=').slice(1).join('=') : path.basename(projectDir);
-
-  const server = createStudioServer(projectDir, { projectName });
-  server.listen(Number.isFinite(port) ? port : 4173, '127.0.0.1', () => {
-    const addr = server.address();
-    const url = `http://127.0.0.1:${addr.port}`;
-    console.log('===============================================================');
-    console.log('🎨 DESIGN STUDIO CO-PILOT — LIVE SERVER ATIVO');
-    console.log(`🌐 URL Local: ${url}`);
-    console.log(`📁 Projeto:   ${projectDir}`);
-    console.log('⚡ Live Sync: Qualquer alteração em .design/state.json atualiza a tela automaticamente.');
-    console.log('===============================================================');
-    if (!noOpen) openBrowser(url);
+  const value = (name) => { const a = args.find((x) => x.startsWith(`--${name}=`)); return a ? a.slice(name.length + 3) : null; };
+  const projectDir = path.resolve(args.find((a) => !a.startsWith('--')) || '.');
+  const port = Number(value('port') ?? 4173);
+  const server = createStudioServer(projectDir, { projectName: value('name') || path.basename(projectDir) });
+  server.on('error', (err) => {
+    console.error(err.code === 'EADDRINUSE' ? `A porta ${port} já está em uso. Use --port=${port + 1}.` : err.message);
+    process.exit(1);
+  });
+  server.listen(port, '127.0.0.1', () => {
+    const url = `http://127.0.0.1:${server.address().port}`;
+    console.log(`Design Studio: ${url}\nProjeto: ${projectDir}\nDireções: ${core.getDirectionsDir(projectDir)}`);
+    if (!args.includes('--no-open')) openBrowser(url);
   });
 }
 

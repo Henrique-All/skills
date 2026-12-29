@@ -5,15 +5,23 @@ Todas as alterações notáveis deste projeto serão documentadas neste arquivo.
 O formato é baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/),
 e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
-## [2.9.0] - 2026-12-29 — 🎨 Design Studio Co-Pilot Ao Vivo (Escuta Ativa `wait-feedback`, `customCss`, Google Fonts, Referência `Atual` & Subagente `design-director`)
+## [2.9.0] - 2026-12-29 — 🎨 Design Studio
 
-### 🎨 Nova Skill `design-studio` (`orch studio`) & 12º Subagente `design-director` (11 Skills / 12 Subagentes)
-- **Co-Piloto de Planejamento Visual Híbrido (Skill + Studio Local Ao Vivo):**
-  - Servidor local zero-dependência (`design-studio/scripts/studio-server.js`, vinculado estritamente a `127.0.0.1:4173`) com **Live Sync via SSE (`/api/events`)** que atualiza o navegador em tempo real sempre que a IA edita `.design/state.json`.
-  - **Escuta Ativa do Chat & Pinos (`studio-cli.js wait-feedback`):** Enviar uma mensagem no chat do Studio (Enter) ou clicar em **📤 Rodada** aciona `.design/round-trigger.json` e acorda o agente conectado em tempo real, com banner visual de status (`⚡ Rodada enviada para a IA!`) e fallback de cópia em 1 clique.
-  - **Qualidade de Nível Produção (Fim de Mockup Amador):** Carregamento automático de **Google Fonts** (`Plus Jakarta Sans`, `Inter`, `JetBrains Mono`, `Instrument Serif`, `DM Sans`), suporte a **`customCss`** por direção, aba **`📷 Atual` (`CURRENT`)** para comparar a tela real existente vs. direções A/B/C, e **Passo Zero obrigatório** de auditoria do Design System atual do projeto no `SKILL.md`.
-  - **Pinos de Revisão estilo Figma (tecla `C`), Mixer A/B/C & Histórico de Versões (`v1`, `v2`, `v3`...):** comparação lado a lado Antes × Depois, controles de tokens ao vivo e exportação em `.design/`: `DESIGN_SYSTEM.md`, `tokens.json`, `tokens.css` (CSS Variables + Tailwind CSS v4 `@theme`) e `approved-prototype.html`.
-  - Novo comando CLI `npm run studio` / `node bin/orch.js studio [dir]` e 12º subagente especialista `agents/design-director.agent.md`.
+### Nova skill `design-studio` (`orch studio`) e 12º subagente `design-director`
+- **Direções em HTML real:** a IA estuda o projeto e desenha `.design/directions/{A,B,C}.html` (e `current.html`, a tela atual). O servidor local (`127.0.0.1:4173`, zero dependências) recarrega o preview ao vivo e mantém a rolagem.
+- **Comentários sobre o design (tecla `C`):** o pino fica preso ao elemento clicado. `wait-feedback` entrega a rodada à IA, e `resolve-pins` só resolve o que foi entregue.
+- **Comparação, versões e Mix:** direções, tela atual e versões lado a lado; no Mix, cada seção roda isolada, sem conflito de CSS.
+
+### Revisão da skill antes do lançamento
+- **Visual genérico:** removidos os três modelos prontos que apareciam antes de a IA desenhar. O playbook agora parte do assunto, da marca e dos dados do projeto, e lista os sinais de design automático a evitar.
+- **Novo `studio-cli.js review`:** prints em claro/escuro e desktop/celular, contraste, estouro de largura, sobreposição, erros de console e checagem dos tokens. É obrigatório antes de mostrar ao usuário.
+- **Exportação:** `tokens.css`, `tokens.json` e `DESIGN_SYSTEM.md` saíam com valores padrão, não com os do design aprovado. Agora são lidos do HTML, e a exportação falha se faltarem tokens.
+- **Mix e aba Tokens** ignoravam os arquivos HTML. Agora o Mix usa as seções reais, e a edição de um token é gravada no arquivo.
+- **Perda de dados:** um `state.json` lido pela metade apagava conversa e pinos. A gravação agora é atômica, com trava e cópia de segurança.
+- **Segurança:** o servidor aceitava alterações de qualquer site aberto no navegador, e elas chegavam à IA. Agora confere Host, origem e tipo de conteúdo, e os protótipos rodam em sandbox.
+- **Interface do Studio** refeita: sem botões cortados, com ícones SVG, contraste AA, prévia com largura real de tela e aviso de quando a IA está ouvindo.
+- `design-studio.mdc` e `AGENTS.md` não mandam mais editar `state.json`.
+- **`visual-check.js` (compartilhado):** o tema da página é decidido pela mediana de vários pontos; um botão escuro no centro da tela não gera mais falso "tema não aplicado".
 
 ## [2.8.2] - 2026-12-22 — 🛑 Firewall de Comandos Ativo no Claude Code
 

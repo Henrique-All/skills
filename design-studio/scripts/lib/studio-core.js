@@ -1,11 +1,12 @@
-#!/usr/bin/env node
 /**
- * design-studio/scripts/lib/studio-core.js
- * Motor determinístico (0 dependências) do Design Studio Co-Pilot:
- *  - Gerenciamento de estado (.design/state.json) e feedback compacto (.design/feedback.json)
- *  - 3 direções visuais iniciais reais (A / B / C) com Dual-Theme (Light + Dark)
- *  - Mixer de seções A/B/C, histórico de versões (v1, v2, v3...) e pinos estilo Figma
- *  - Exportadores: DESIGN_SYSTEM.md, tokens.json, tokens.css (CSS Vars + Tailwind v4 @theme) e approved-prototype.html
+ * studio-core.js — estado, preview, versões e exportação do Design Studio (0 dependências).
+ *
+ * Em .design/:
+ *   brief.md                      contexto e direção criativa, escrito pela IA
+ *   directions/{A,B,C,current}.html  o design (fonte da verdade de layout e tokens)
+ *   versions/vN/*.html            cópias dos arquivos acima
+ *   state.json                    conversa, pinos, rodada e seleção atual — nunca o design
+ *   feedback.json                 resumo da rodada para a IA
  */
 
 'use strict';
@@ -13,1123 +14,554 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const doc = require('./html-doc');
+const { STORAGE_SHIM, bridgeScript, mixScript, isolateScript } = require('./bridge');
 
-const FONT_PAIRINGS = {
-  'inter-jakarta': {
-    id: 'inter-jakarta',
-    label: 'Plus Jakarta Sans + Inter (SaaS Moderno)',
-    heading: '"Plus Jakarta Sans", system-ui, -apple-system, sans-serif',
-    body: '"Inter", system-ui, -apple-system, sans-serif',
-    mono: '"JetBrains Mono", ui-monospace, SFMono-Regular, monospace'
-  },
-  'geist-mono': {
-    id: 'geist-mono',
-    label: 'Geist + JetBrains Mono (Técnico / DevTools)',
-    heading: '"Geist", "Inter", system-ui, sans-serif',
-    body: '"Inter", system-ui, sans-serif',
-    mono: '"JetBrains Mono", ui-monospace, monospace'
-  },
-  'serif-inter': {
-    id: 'serif-inter',
-    label: 'Instrument Serif + Inter (Editorial Premium)',
-    heading: '"Instrument Serif", Georgia, "Times New Roman", serif',
-    body: '"Inter", system-ui, sans-serif',
-    mono: '"JetBrains Mono", ui-monospace, monospace'
-  },
-  'bricolage-dm': {
-    id: 'bricolage-dm',
-    label: 'Bricolage Grotesque + DM Sans (Craft / Criativo)',
-    heading: '"Bricolage Grotesque", system-ui, sans-serif',
-    body: '"DM Sans", system-ui, sans-serif',
-    mono: '"JetBrains Mono", ui-monospace, monospace'
+const { escapeHtml } = doc;
+const DIRECTION_IDS = ['A', 'B', 'C'];
+const FILE_IDS = ['CURRENT', ...DIRECTION_IDS];
+const VIEW_IDS = [...FILE_IDS, 'MIX'];
+const LISTENER_TTL_MS = 4000;
+
+class StudioError extends Error {
+  constructor(message, details = {}) {
+    super(message);
+    this.name = 'StudioError';
+    this.details = details;
   }
-};
-
-function escapeHtml(str) {
-  return String(str == null ? '' : str)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
 }
 
-function makeId(prefix = 'id') {
-  const safePrefix = String(prefix || 'id').replace(/[^a-zA-Z0-9_-]/g, '');
-  return `${safePrefix}_${crypto.randomBytes(4).toString('hex')}`;
+const makeId = (prefix) => `${prefix}_${crypto.randomBytes(4).toString('hex')}`;
+const getDesignDir = (projectDir) => path.join(path.resolve(projectDir || process.cwd()), '.design');
+const getDirectionsDir = (projectDir) => path.join(getDesignDir(projectDir), 'directions');
+const fileNameFor = (id) => (id === 'CURRENT' ? 'current.html' : `${id}.html`);
+
+function getDirectionFilePath(projectDir, id, versionId = null) {
+  if (!FILE_IDS.includes(id)) return null;
+  if (versionId === null) return path.join(getDirectionsDir(projectDir), fileNameFor(id));
+  if (!/^v\d+$/.test(versionId)) return null;
+  return path.join(getDesignDir(projectDir), 'versions', versionId, fileNameFor(id));
 }
 
-function getDesignDir(projectDir) {
-  const base = typeof projectDir === 'string' && projectDir.trim() ? path.resolve(projectDir) : process.cwd();
-  return path.join(base, '.design');
-}
-
-function getDirectionsDir(projectDir) {
-  return path.join(getDesignDir(projectDir), 'directions');
-}
-
-function getDirectionFilePath(projectDir, dirId) {
-  const safeId = String(dirId || 'A').toUpperCase();
-  if (safeId === 'CURRENT') return path.join(getDirectionsDir(projectDir), 'current.html');
-  if (['A', 'B', 'C'].includes(safeId)) return path.join(getDirectionsDir(projectDir), `${safeId}.html`);
-  return null;
-}
-
-function buildInteractiveBridgeScript(theme, tokens) {
-  const safeTheme = theme === 'light' ? 'light' : 'dark';
-  const safeAccent = tokens && typeof tokens.accent === 'string' ? tokens.accent : '#2563eb';
-  const safeRadius = tokens && Number.isFinite(Number(tokens.radius)) ? Number(tokens.radius) : 10;
-  return `
-<script>
-(function(){
+function readDirection(projectDir, id, versionId = null) {
+  const file = getDirectionFilePath(projectDir, id, versionId);
+  if (!file) return null;
   try {
-    document.documentElement.setAttribute('data-theme', ${JSON.stringify(safeTheme)});
-    document.documentElement.classList.toggle('dark', ${JSON.stringify(safeTheme === 'dark')});
-    document.documentElement.style.setProperty('--accent', ${JSON.stringify(safeAccent)});
-    document.documentElement.style.setProperty('--radius', ${JSON.stringify(`${safeRadius}px`)});
-    if (window.lucide && typeof window.lucide.createIcons === 'function') {
-      window.lucide.createIcons();
-    }
-  } catch {}
-  let pickMode = false;
-  let hoverEl = null;
-  const box = document.createElement('div');
-  box.id = '__ds_hover_box';
-  box.style.cssText = 'position:fixed;pointer-events:none;z-index:99999;border:2px solid #2563eb;background:rgba(37,99,235,0.10);border-radius:6px;display:none;transition:left 60ms ease,top 60ms ease,width 60ms ease,height 60ms ease;';
-  const tag = document.createElement('div');
-  tag.style.cssText = 'position:absolute;top:-24px;left:-2px;background:#2563eb;color:#fff;font:600 11px/1 system-ui,sans-serif;padding:4px 8px;border-radius:4px;white-space:nowrap;';
-  box.appendChild(tag);
-  const attachBox = () => {
-    if (document.body && !document.getElementById('__ds_hover_box')) document.body.appendChild(box);
-    if (window.lucide && typeof window.lucide.createIcons === 'function') {
-      try { window.lucide.createIcons(); } catch {}
-    }
-  };
-  document.addEventListener('DOMContentLoaded', attachBox);
-  if (document.body) attachBox();
-
-  function describeEl(el) {
-    if (!el || el === document.body || el === document.documentElement) return null;
-    const sec = el.closest('[data-section]');
-    const sectionName = sec ? sec.getAttribute('data-section') : 'page';
-    const label = el.getAttribute('data-label') || (sec && sec === el ? sec.getAttribute('data-label') : '') || (el.tagName.toLowerCase() + (el.textContent ? ': ' + el.textContent.trim().slice(0, 36) : ''));
-    const cls = typeof el.className === 'string' && el.className.trim() ? '.' + el.className.trim().split(/\\s+/).slice(0, 2).join('.') : '';
-    const selector = '[data-section="' + sectionName + '"] ' + el.tagName.toLowerCase() + cls;
-    return { section: sectionName, label: label.trim(), selector };
+    const html = fs.readFileSync(file, 'utf-8');
+    return html.trim() ? html : null;
+  } catch (err) {
+    if (err.code === 'ENOENT') return null;
+    throw err;
   }
+}
 
-  window.addEventListener('message', (ev) => {
-    if (!ev.data || typeof ev.data !== 'object') return;
-    if (ev.data.type === 'ds:setPickMode') {
-      pickMode = Boolean(ev.data.enabled);
-      if (document.body) document.body.style.cursor = pickMode ? 'crosshair' : '';
-      if (!pickMode) box.style.display = 'none';
-    }
-  });
+const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
-  document.addEventListener('mousemove', (ev) => {
-    if (!pickMode) return;
-    const el = document.elementFromPoint(ev.clientX, ev.clientY);
-    if (!el || el.id === '__ds_hover_box' || el === document.body || el === document.documentElement) {
-      box.style.display = 'none';
+/** Grava num arquivo temporário e renomeia: quem lê nunca vê o arquivo pela metade. */
+function writeFileAtomic(file, content) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.${crypto.randomBytes(3).toString('hex')}.tmp`;
+  fs.writeFileSync(tmp, content, 'utf-8');
+  for (let attempt = 0; ; attempt++) {
+    try {
+      fs.renameSync(tmp, file);
       return;
-    }
-    hoverEl = el;
-    const rect = el.getBoundingClientRect();
-    const info = describeEl(el);
-    box.style.display = 'block';
-    box.style.left = rect.left + 'px';
-    box.style.top = rect.top + 'px';
-    box.style.width = rect.width + 'px';
-    box.style.height = rect.height + 'px';
-    tag.textContent = info ? (info.section + ' · ' + info.label.slice(0, 32)) : el.tagName.toLowerCase();
-  }, true);
-
-  document.addEventListener('click', (ev) => {
-    if (!pickMode) return;
-    ev.preventDefault();
-    ev.stopPropagation();
-    const el = hoverEl || ev.target;
-    const info = describeEl(el) || { section: 'page', label: 'Elemento', selector: 'body' };
-    const docH = Math.max(document.documentElement.scrollHeight, 1);
-    const docW = Math.max(document.documentElement.scrollWidth, 1);
-    window.parent.postMessage({
-      type: 'ds:elementPicked',
-      payload: {
-        section: info.section,
-        selector: info.selector,
-        elementLabel: info.label,
-        xPct: Number(((ev.pageX / docW) * 100).toFixed(2)),
-        yPct: Number(((ev.pageY / docH) * 100).toFixed(2))
+    } catch (err) {
+      // No Windows o rename falha enquanto outro processo lê o destino.
+      if (attempt >= 20 || !['EPERM', 'EBUSY', 'EACCES'].includes(err.code)) {
+        fs.rmSync(tmp, { force: true });
+        throw err;
       }
-    }, '*');
-  }, true);
-})();
-</script>`;
-}
-
-function injectIntoHtmlDocument(rawHtml, { theme = 'dark', tokens = null, interactive = false } = {}) {
-  const safeTheme = theme === 'light' ? 'light' : 'dark';
-  let html = String(rawHtml || '');
-  const headAssets = `
-<link rel="preconnect" href="https://fonts.googleapis.com" />
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@500;600;700&family=DM+Sans:wght@400;500;600;700&family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" />`;
-
-  if (!/fonts\.googleapis\.com/.test(html) && /<\/head>/i.test(html)) {
-    html = html.replace(/<\/head>/i, `${headAssets}\n</head>`);
-  }
-  if (/<html\b/i.test(html)) {
-    html = html.replace(/<html([^>]*)>/i, (_full, attrs) => {
-      const cleaned = attrs
-        .replace(/\sdata-theme=(['"])[^'"]*\1/i, '')
-        .replace(/\sclass=(['"])([^'"]*)\1/i, (_m, q, cls) => {
-          const filtered = cls.split(/\s+/).filter((c) => c && c !== 'dark' && c !== 'light');
-          if (safeTheme === 'dark') filtered.push('dark');
-          return filtered.length ? ` class=${q}${filtered.join(' ')}${q}` : '';
-        });
-      const hasClass = /\sclass=/i.test(cleaned);
-      const classAttr = !hasClass && safeTheme === 'dark' ? ' class="dark"' : '';
-      return `<html${cleaned}${classAttr} data-theme="${safeTheme}">`;
-    });
-  }
-  if (interactive) {
-    const bridge = buildInteractiveBridgeScript(safeTheme, tokens);
-    html = /<\/body>/i.test(html) ? html.replace(/<\/body>/i, `${bridge}\n</body>`) : `${html}\n${bridge}`;
-  }
-  return html;
-}
-
-function buildSectionHtml(dirId, projectName, copy) {
-  const safeName = escapeHtml(projectName || 'Meu Projeto');
-  const c = copy && typeof copy === 'object' ? copy : {};
-
-  if (dirId === 'A') {
-    return {
-      navbar: `<header data-section="navbar" data-label="Navbar — Direção A (Minimal)" class="ds-section ds-nav">
-  <div class="ds-container ds-nav-inner">
-    <div class="ds-brand"><span class="ds-dot"></span><span>${safeName}</span></div>
-    <nav class="ds-links">
-      <a href="#features">Produto</a>
-      <a href="#workflow">Fluxo</a>
-      <a href="#pricing">Planos</a>
-    </nav>
-    <div class="ds-nav-actions">
-      <button type="button" class="ds-btn ds-btn-ghost">Entrar</button>
-      <button type="button" class="ds-btn ds-btn-primary">Começar agora</button>
-    </div>
-  </div>
-</header>`,
-      hero: `<section data-section="hero" data-label="Hero — Direção A (Minimal Clean)" class="ds-section ds-hero">
-  <div class="ds-container ds-hero-center">
-    <span class="ds-badge">${escapeHtml(c.badge || 'Novo padrão de clareza operacional')}</span>
-    <h1 class="ds-h1">${escapeHtml(c.headline || 'Construa páginas memoráveis sem ruído visual.')}</h1>
-    <p class="ds-lead">${escapeHtml(c.subheadline || 'Hierarquia limpa, contraste impecável nos modos claro e escuro e foco total na ação principal do usuário.')}</p>
-    <div class="ds-cta-row">
-      <button type="button" class="ds-btn ds-btn-primary ds-btn-lg">Iniciar projeto</button>
-      <button type="button" class="ds-btn ds-btn-secondary ds-btn-lg">Ver demonstração</button>
-    </div>
-    <div class="ds-metrics">
-      <div class="ds-metric"><strong class="ds-num">99,98%</strong><span>Disponibilidade</span></div>
-      <div class="ds-metric"><strong class="ds-num">&lt; 120ms</strong><span>Latência média</span></div>
-      <div class="ds-metric"><strong class="ds-num">WCAG AA</strong><span>Contraste validado</span></div>
-    </div>
-  </div>
-</section>`,
-      features: `<section id="features" data-section="features" data-label="Features — Direção A (Grid 3 Colunas)" class="ds-section ds-pad">
-  <div class="ds-container">
-    <div class="ds-sec-head">
-      <span class="ds-eyebrow">Capacidades</span>
-      <h2 class="ds-h2">Estrutura pensada para conversão e leitura rápida</h2>
-    </div>
-    <div class="ds-grid-3">
-      <article class="ds-card">
-        <div class="ds-card-tag">01 · Arquitetura</div>
-        <h3>Componentes coesos</h3>
-        <p>Espaçamentos calibrados, bordas sutis e tokens semânticos que funcionam em qualquer tela.</p>
-      </article>
-      <article class="ds-card">
-        <div class="ds-card-tag">02 · Dual-Theme</div>
-        <h3>Claro e Escuro nativos</h3>
-        <p>Nenhuma superfície fantasma ou texto invisível ao alternar o tema do sistema.</p>
-      </article>
-      <article class="ds-card">
-        <div class="ds-card-tag">03 · Mobile First</div>
-        <h3>Ergonomia tátil 44px+</h3>
-        <p>Alvos clicáveis confortáveis e leitura vertical limpa sem empilhamento desajeitado.</p>
-      </article>
-    </div>
-  </div>
-</section>`,
-      pricing: `<section id="pricing" data-section="pricing" data-label="Planos & Prova — Direção A (Split 2 Cards)" class="ds-section ds-pad">
-  <div class="ds-container">
-    <div class="ds-grid-2">
-      <div class="ds-card">
-        <span class="ds-eyebrow">Essencial</span>
-        <div class="ds-price ds-num">R$ 0<span>/mês</span></div>
-        <p>Ideal para validar sua primeira página com tokens consistentes.</p>
-        <button type="button" class="ds-btn ds-btn-secondary ds-full">Criar conta grátis</button>
-      </div>
-      <div class="ds-card ds-card-featured">
-        <span class="ds-eyebrow">Profissional</span>
-        <div class="ds-price ds-num">R$ 89<span>/mês</span></div>
-        <p>Para times que exigem velocidade, governança de design e deploy contínuo.</p>
-        <button type="button" class="ds-btn ds-btn-primary ds-full">Escolher Profissional</button>
-      </div>
-    </div>
-  </div>
-</section>`,
-      footer: `<footer data-section="footer" data-label="Footer — Direção A (Minimal)" class="ds-section ds-footer">
-  <div class="ds-container ds-footer-inner">
-    <span>© 2026 ${safeName}. Todos os direitos reservados.</span>
-    <div class="ds-links"><a href="#features">Documentação</a><a href="#pricing">Privacidade</a><a href="#pricing">Contato</a></div>
-  </div>
-</footer>`
-    };
-  }
-
-  if (dirId === 'B') {
-    return {
-      navbar: `<header data-section="navbar" data-label="Navbar — Direção B (Técnica Compacta)" class="ds-section ds-nav">
-  <div class="ds-container ds-nav-inner">
-    <div class="ds-brand"><span class="ds-mono-badge">SYS</span><span>${safeName}</span></div>
-    <nav class="ds-links">
-      <a href="#features">Arquitetura</a>
-      <a href="#pricing">Benchmarks</a>
-      <a href="#pricing">API</a>
-    </nav>
-    <div class="ds-nav-actions">
-      <button type="button" class="ds-btn ds-btn-primary">Abrir Console ↗</button>
-    </div>
-  </div>
-</header>`,
-      hero: `<section data-section="hero" data-label="Hero — Direção B (Split Produto + Preview)" class="ds-section ds-hero">
-  <div class="ds-container ds-hero-split">
-    <div>
-      <span class="ds-badge">${escapeHtml(c.badge || 'v2.0 · Engenharia de Produto')}</span>
-      <h1 class="ds-h1">${escapeHtml(c.headline || 'Precisão técnica em cada pixel da interface.')}</h1>
-      <p class="ds-lead">${escapeHtml(c.subheadline || 'Layout assimétrico com foco imediato no produto funcionando, ideal para SaaS B2B, plataformas e dashboards.')}</p>
-      <div class="ds-cta-row">
-        <button type="button" class="ds-btn ds-btn-primary ds-btn-lg">Testar agora</button>
-        <button type="button" class="ds-btn ds-btn-ghost ds-btn-lg">Ler documentação →</button>
-      </div>
-    </div>
-    <div class="ds-preview-box">
-      <div class="ds-preview-bar"><span></span><span></span><span></span><small>live-metrics.ts</small></div>
-      <div class="ds-preview-body">
-        <div class="ds-kpi-row">
-          <div class="ds-kpi"><small>Conversão</small><strong class="ds-num">+38,4%</strong></div>
-          <div class="ds-kpi"><small>LCP Mobile</small><strong class="ds-num">0,8s</strong></div>
-        </div>
-        <div class="ds-log-line"><span class="ds-pill-ok">OK</span> Design tokens sincronizados com Tailwind v4</div>
-        <div class="ds-log-line"><span class="ds-pill-ok">OK</span> Contraste Light/Dark aprovado (7.4:1)</div>
-      </div>
-    </div>
-  </div>
-</section>`,
-      features: `<section id="features" data-section="features" data-label="Features — Direção B (Bento Assimétrico)" class="ds-section ds-pad">
-  <div class="ds-container">
-    <div class="ds-bento">
-      <article class="ds-card ds-bento-wide">
-        <div class="ds-card-tag">BENTO PRINCIPAL</div>
-        <h3>Densidade calibrada para trabalho real</h3>
-        <p>Sem cards inflados de landing page genérica: informação escaneável, números tabulares e ações sempre à mão.</p>
-      </article>
-      <article class="ds-card">
-        <div class="ds-card-tag">PERFORMANCE</div>
-        <h3>Zero layout shift</h3>
-        <p>Animações restritas a transform e opacity a 120fps.</p>
-      </article>
-      <article class="ds-card">
-        <div class="ds-card-tag">CONTRASTE</div>
-        <h3>Leitura confortável</h3>
-        <p>Superfícies elevadas com bordas de 1px nítidas em ambos os temas.</p>
-      </article>
-      <article class="ds-card ds-bento-wide">
-        <div class="ds-card-tag">CONTRATO VISUAL</div>
-        <h3>Tokens prontos para produção</h3>
-        <p>Exporte variáveis CSS, Tailwind v4 @theme e documentação completa em um clique.</p>
-      </article>
-    </div>
-  </div>
-</section>`,
-      pricing: `<section id="pricing" data-section="pricing" data-label="CTA Final — Direção B (Banner Compacto)" class="ds-section ds-pad">
-  <div class="ds-container">
-    <div class="ds-banner">
-      <div>
-        <h2 class="ds-h2">Pronto para transformar o visual do seu produto?</h2>
-        <p>Comece com a arquitetura aprovada e evolua página por página sem perder consistência.</p>
-      </div>
-      <button type="button" class="ds-btn ds-btn-primary ds-btn-lg">Aprovar Direção</button>
-    </div>
-  </div>
-</section>`,
-      footer: `<footer data-section="footer" data-label="Footer — Direção B (Técnico)" class="ds-section ds-footer">
-  <div class="ds-container ds-footer-inner">
-    <span class="ds-num">${safeName} · Status: 100% Operacional</span>
-    <div class="ds-links"><a href="#features">Changelog</a><a href="#pricing">Status</a><a href="#pricing">GitHub</a></div>
-  </div>
-</footer>`
-    };
-  }
-
-  return {
-    navbar: `<header data-section="navbar" data-label="Navbar — Direção C (Editorial)" class="ds-section ds-nav">
-  <div class="ds-container ds-nav-inner">
-    <div class="ds-brand ds-brand-serif">${safeName}</div>
-    <nav class="ds-links">
-      <a href="#features">Manifesto</a>
-      <a href="#features">Estudos</a>
-      <a href="#pricing">Contato</a>
-    </nav>
-    <button type="button" class="ds-btn ds-btn-primary">Agendar conversa</button>
-  </div>
-</header>`,
-    hero: `<section data-section="hero" data-label="Hero — Direção C (Editorial Expressivo)" class="ds-section ds-hero">
-  <div class="ds-container ds-hero-editorial">
-    <span class="ds-eyebrow">${escapeHtml(c.badge || 'Design com personalidade e intenção')}</span>
-    <h1 class="ds-h1 ds-h1-editorial">${escapeHtml(c.headline || 'Uma presença digital que parece feita sob medida, não gerada em série.')}</h1>
-    <div class="ds-editorial-foot">
-      <p class="ds-lead">${escapeHtml(c.subheadline || 'Tipografia marcante, respiro generoso e ritmo de leitura pensado para gerar confiança e autoridade imediata.')}</p>
-      <div class="ds-cta-row">
-        <button type="button" class="ds-btn ds-btn-primary ds-btn-lg">Explorar proposta</button>
-      </div>
-    </div>
-  </div>
-</section>`,
-    features: `<section id="features" data-section="features" data-label="Features — Direção C (Lista Editorial Numerada)" class="ds-section ds-pad">
-  <div class="ds-container">
-    <div class="ds-editorial-list">
-      <div class="ds-editorial-row">
-        <span class="ds-num">01</span>
-        <h3>Narrativa clara acima da dobra</h3>
-        <p>Cada seção responde uma pergunta real do visitante antes de pedir o clique.</p>
-      </div>
-      <div class="ds-editorial-row">
-        <span class="ds-num">02</span>
-        <h3>Paleta quente e acolhedora</h3>
-        <p>Superfícies neutras com acento único controlado para guiar o olhar naturalmente.</p>
-      </div>
-      <div class="ds-editorial-row">
-        <span class="ds-num">03</span>
-        <h3>Ritmo visual equilibrado</h3>
-        <p>Alternância entre destaque tipográfico, prova social e respiro sem poluição.</p>
-      </div>
-    </div>
-  </div>
-</section>`,
-    pricing: `<section id="pricing" data-section="pricing" data-label="Prova Social — Direção C (Citação + CTA)" class="ds-section ds-pad">
-  <div class="ds-container">
-    <blockquote class="ds-quote">
-      “Quando alinhamos o design visual antes de escrever o código, entregamos a página final na primeira versão — sem retrabalho.”
-      <footer>— Time de Produto · ${safeName}</footer>
-    </blockquote>
-  </div>
-</section>`,
-    footer: `<footer data-section="footer" data-label="Footer — Direção C (Editorial)" class="ds-section ds-footer">
-  <div class="ds-container ds-footer-inner">
-    <span>${safeName} — Design artesanal para web</span>
-    <div class="ds-links"><a href="#features">Sobre</a><a href="#pricing">Contato</a></div>
-  </div>
-</footer>`
-  };
-}
-
-function createDefaultDirections(projectName = 'Meu Site', brief = {}) {
-  return {
-    A: {
-      id: 'A',
-      label: 'Direção A · Clean SaaS',
-      tagline: 'Minimalismo tipo Stripe/Vercel com foco em clareza e conversão',
-      tokens: {
-        accent: '#0055ff',
-        fontPairing: 'inter-jakarta',
-        radius: 10,
-        density: 'balanced',
-        light: {
-          bgCanvas: '#f8fafc',
-          bgSurface: '#ffffff',
-          bgElevated: '#f1f5f9',
-          textPrimary: '#0f172a',
-          textSecondary: '#475569',
-          border: '#e2e8f0'
-        },
-        dark: {
-          bgCanvas: '#09090b',
-          bgSurface: '#121215',
-          bgElevated: '#18181b',
-          textPrimary: '#f4f4f5',
-          textSecondary: '#a1a1aa',
-          border: 'rgba(255, 255, 255, 0.10)'
-        }
-      },
-      sections: buildSectionHtml('A', projectName, brief)
-    },
-    B: {
-      id: 'B',
-      label: 'Direção B · Linear Precision',
-      tagline: 'Alta densidade técnica com hero split e bento grid',
-      tokens: {
-        accent: '#10b981',
-        fontPairing: 'geist-mono',
-        radius: 8,
-        density: 'compact',
-        light: {
-          bgCanvas: '#f4f5f7',
-          bgSurface: '#ffffff',
-          bgElevated: '#ebedf0',
-          textPrimary: '#111827',
-          textSecondary: '#4b5563',
-          border: '#dce0e6'
-        },
-        dark: {
-          bgCanvas: '#0b0d11',
-          bgSurface: '#13161d',
-          bgElevated: '#1b2029',
-          textPrimary: '#f3f4f6',
-          textSecondary: '#9ca3af',
-          border: 'rgba(255, 255, 255, 0.09)'
-        }
-      },
-      sections: buildSectionHtml('B', projectName, brief)
-    },
-    C: {
-      id: 'C',
-      label: 'Direção C · Editorial Craft',
-      tagline: 'Tipografia marcante e paleta quente de estúdio autoral',
-      tokens: {
-        accent: '#d97706',
-        fontPairing: 'serif-inter',
-        radius: 14,
-        density: 'editorial',
-        light: {
-          bgCanvas: '#faf8f5',
-          bgSurface: '#ffffff',
-          bgElevated: '#f3efe8',
-          textPrimary: '#1c1917',
-          textSecondary: '#57534e',
-          border: '#e7e1d7'
-        },
-        dark: {
-          bgCanvas: '#12100e',
-          bgSurface: '#1b1815',
-          bgElevated: '#24201c',
-          textPrimary: '#f5f0e8',
-          textSecondary: '#b6ada2',
-          border: 'rgba(245, 240, 232, 0.12)'
-        }
-      },
-      sections: buildSectionHtml('C', projectName, brief)
+      sleep(15);
     }
-  };
+  }
 }
 
-function createInitialState(projectName = 'Meu Site', brief = {}) {
-  const safeName = typeof projectName === 'string' && projectName.trim() ? projectName.trim() : 'Meu Site';
-  const directions = createDefaultDirections(safeName, brief);
-  const now = new Date().toISOString();
-  const state = {
-    schemaVersion: '1.0.0',
-    projectName: safeName,
-    brief: {
-      objective: brief.objective || 'Planejar uma página bonita, coerente e responsiva antes de implementar o código.',
-      audience: brief.audience || 'Usuários finais e decisores',
-      mood: brief.mood || 'Profissional, moderno e sem cara de template genérico de IA',
-      antiReferences: brief.antiReferences || 'Gradientes roxos neon, excesso de blur e texto invisível no modo claro'
-    },
+// ---------------------------------------------------------------------------
+// Estado
+// ---------------------------------------------------------------------------
+
+function createInitialState(projectName) {
+  return {
+    schemaVersion: '2.0.0',
+    projectName: String(projectName || 'Meu projeto').trim().slice(0, 80) || 'Meu projeto',
     activeDirection: 'A',
-    activeTheme: 'dark',
+    activeTheme: 'light',
     round: 1,
-    waitingForAi: false,
     triggerSeq: 0,
-    currentReferenceHtml: '',
-    currentReferenceCss: '',
-    mixMap: {
-      navbar: 'A',
-      hero: 'A',
-      features: 'B',
-      pricing: 'A',
-      footer: 'A'
-    },
-    directions,
+    deliveredSeq: 0,
+    deliveredPinIds: [],
+    waitingForAi: false,
+    mixMap: {},
+    mixBase: 'A',
     pins: [],
-    messages: [
-      {
-        id: makeId('msg'),
-        role: 'assistant',
-        text: `Design Studio inicializado para "${safeName}" com 3 direções reais (A: Clean SaaS, B: Linear Precision, C: Editorial Craft). Alterne entre elas no topo, ligue "Apontar & Comentar" (tecla C) para marcar qualquer elemento que não gostou ou sugerir ideias, e clique em "Enviar Rodada para IA".`,
-        createdAt: now,
-        round: 1
-      }
-    ],
+    messages: [],
     versions: []
   };
+}
 
-  state.versions.push({
-    id: 'v1',
-    label: 'v1 · Propostas iniciais A/B/C',
-    createdAt: now,
-    activeDirection: 'A',
-    tokens: JSON.parse(JSON.stringify(directions.A.tokens)),
-    sections: JSON.parse(JSON.stringify(directions.A.sections)),
-    summary: 'Versão inicial com 3 direções visuais comparáveis.'
-  });
+/** Estados da v1 guardavam o design dentro do JSON; o que for HTML próprio vira arquivo. */
+function migrateState(projectDir, old, fallbackName) {
+  if (old.schemaVersion === '2.0.0') return old;
+  const next = createInitialState(old.projectName || fallbackName);
+  for (const key of ['activeDirection', 'activeTheme', 'round', 'triggerSeq', 'waitingForAi']) {
+    if (old[key] !== undefined) next[key] = old[key];
+  }
+  next.deliveredSeq = old.waitingForAi ? Math.max((old.triggerSeq || 1) - 1, 0) : (old.triggerSeq || 0);
+  next.pins = Array.isArray(old.pins) ? old.pins : [];
+  next.messages = Array.isArray(old.messages) ? old.messages : [];
+  const isDocument = (h) => typeof h === 'string' && /<html\b/i.test(h);
+  const saveIfMissing = (file, html) => { if (isDocument(html) && !fs.existsSync(file)) writeFileAtomic(file, html); };
+  for (const id of DIRECTION_IDS) saveIfMissing(getDirectionFilePath(projectDir, id), old.directions?.[id]?.customHtml);
+  saveIfMissing(getDirectionFilePath(projectDir, 'CURRENT'), old.currentReferenceHtml);
+  for (const v of Array.isArray(old.versions) ? old.versions : []) {
+    if (!isDocument(v.customHtml) || !/^v\d+$/.test(v.id)) continue;
+    const id = DIRECTION_IDS.includes(v.activeDirection) ? v.activeDirection : 'A';
+    saveIfMissing(getDirectionFilePath(projectDir, id, v.id), v.customHtml);
+    next.versions.push({ id: v.id, label: v.label, createdAt: v.createdAt, round: next.round, directions: [id] });
+  }
+  return next;
+}
 
-  return state;
+function parseStateFile(file) {
+  const parsed = JSON.parse(fs.readFileSync(file, 'utf-8'));
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new SyntaxError('estado inválido');
+  return parsed;
 }
 
 function loadState(projectDir, defaultName) {
   const designDir = getDesignDir(projectDir);
   const statePath = path.join(designDir, 'state.json');
-  if (fs.existsSync(statePath)) {
+  const backupPath = path.join(designDir, 'state.backup.json');
+  const name = defaultName || path.basename(path.resolve(projectDir || process.cwd()));
+
+  if (!fs.existsSync(statePath)) {
+    const fresh = createInitialState(name);
+    saveState(projectDir, fresh);
+    return fresh;
+  }
+  for (let attempt = 0; attempt < 5; attempt++) {
     try {
-      const parsed = JSON.parse(fs.readFileSync(statePath, 'utf-8'));
-      if (parsed && typeof parsed === 'object' && parsed.directions) {
-        return parsed;
-      }
-    } catch {
-      // fallback to fresh state if corrupted
+      const raw = parseStateFile(statePath);
+      const state = migrateState(projectDir, raw, name);
+      if (state !== raw) saveState(projectDir, state);
+      return state;
+    } catch (err) {
+      if (!(err instanceof SyntaxError)) throw err;
+      sleep(20); // outro programa pode estar no meio da gravação
     }
   }
-  const fallbackName = defaultName || path.basename(path.resolve(projectDir || process.cwd())) || 'Meu Site';
-  const fresh = createInitialState(fallbackName);
-  saveState(projectDir, fresh);
-  return fresh;
+  // Ilegível de verdade: guarda o original e volta para a última gravação boa.
+  fs.copyFileSync(statePath, path.join(designDir, `state.corrompido-${Date.now()}.json`));
+  let recovered;
+  try {
+    recovered = migrateState(projectDir, parseStateFile(backupPath), name);
+  } catch {
+    recovered = createInitialState(name);
+  }
+  saveState(projectDir, recovered);
+  return recovered;
 }
 
 function saveState(projectDir, state) {
-  if (!state || typeof state !== 'object') return null;
   const designDir = getDesignDir(projectDir);
-  fs.mkdirSync(designDir, { recursive: true });
-  const statePath = path.join(designDir, 'state.json');
-  fs.writeFileSync(statePath, JSON.stringify(state, null, 2), 'utf-8');
-  writeCompactFeedback(projectDir, state);
-  return statePath;
+  const json = JSON.stringify(state, null, 2);
+  writeFileAtomic(path.join(designDir, 'state.json'), json);
+  writeFileAtomic(path.join(designDir, 'state.backup.json'), json);
+  writeFileAtomic(path.join(designDir, 'feedback.json'), JSON.stringify(buildFeedback(projectDir, state), null, 2));
 }
 
-function writeCompactFeedback(projectDir, state) {
-  if (!state || typeof state !== 'object') return null;
-  const designDir = getDesignDir(projectDir);
-  fs.mkdirSync(designDir, { recursive: true });
-  const openPins = (Array.isArray(state.pins) ? state.pins : []).filter((p) => p && p.status !== 'resolved');
-  const recentUserMessages = (Array.isArray(state.messages) ? state.messages : [])
-    .filter((m) => m && m.role === 'user')
-    .slice(-10);
+/** Lê, altera e grava sob trava: o servidor e a CLI escrevem no mesmo arquivo. */
+function updateState(projectDir, mutate) {
+  const lock = path.join(getDesignDir(projectDir), '.lock');
+  fs.mkdirSync(path.dirname(lock), { recursive: true });
+  const deadline = Date.now() + 3000;
+  for (;;) {
+    try {
+      fs.mkdirSync(lock);
+      break;
+    } catch (err) {
+      if (!['EEXIST', 'EPERM', 'EACCES'].includes(err.code)) throw err;
+      let age = 0;
+      try { age = Date.now() - fs.statSync(lock).mtimeMs; } catch { continue; }
+      if (age > 5000) { fs.rmSync(lock, { recursive: true, force: true }); continue; } // processo morreu com a trava
+      if (Date.now() > deadline) throw new StudioError('O estado do Studio está ocupado. Tente de novo.');
+      sleep(10);
+    }
+  }
+  try {
+    const state = loadState(projectDir);
+    const result = mutate(state);
+    saveState(projectDir, state);
+    return result === undefined ? state : result;
+  } finally {
+    fs.rmSync(lock, { recursive: true, force: true });
+  }
+}
 
-  const activeDir = state.directions && state.directions[state.activeDirection]
-    ? state.directions[state.activeDirection]
-    : null;
+// ---------------------------------------------------------------------------
+// Rodadas: entrega do feedback para a IA
+// ---------------------------------------------------------------------------
 
-  const feedback = {
+const openPinsOf = (state) => state.pins.filter((p) => p.status !== 'resolved');
+
+function buildFeedback(projectDir, state) {
+  return {
     projectName: state.projectName,
-    round: state.round || 1,
-    activeDirection: state.activeDirection || 'A',
-    activeTheme: state.activeTheme || 'dark',
-    mixMap: state.mixMap || {},
-    activeTokens: activeDir ? activeDir.tokens : null,
-    openPinsCount: openPins.length,
-    openPins: openPins.map((p) => ({
+    round: state.round,
+    activeDirection: state.activeDirection,
+    activeTheme: state.activeTheme,
+    activeFile: FILE_IDS.includes(state.activeDirection)
+      ? path.relative(path.resolve(projectDir || process.cwd()), getDirectionFilePath(projectDir, state.activeDirection)).split(path.sep).join('/')
+      : null,
+    mix: { base: state.mixBase, sections: state.mixMap },
+    openPinsCount: openPinsOf(state).length,
+    openPins: openPinsOf(state).map((p) => ({
       id: p.id,
       direction: p.direction,
       type: p.type,
-      section: p.section || '',
-      selector: p.selector || '',
-      elementLabel: p.elementLabel || '',
-      comment: p.text || ''
+      section: p.section,
+      selector: p.selector,
+      elementLabel: p.elementLabel,
+      comment: p.text
     })),
-    userMessages: recentUserMessages.map((m) => ({
-      id: m.id,
-      round: m.round,
-      text: m.text,
-      createdAt: m.createdAt
-    })),
+    userMessages: state.messages.filter((m) => m.role === 'user').slice(-10)
+      .map((m) => ({ id: m.id, round: m.round, text: m.text, createdAt: m.createdAt })),
     updatedAt: new Date().toISOString()
   };
-
-  const feedbackPath = path.join(designDir, 'feedback.json');
-  fs.writeFileSync(feedbackPath, JSON.stringify(feedback, null, 2), 'utf-8');
-  return feedbackPath;
 }
 
-function writeRoundTrigger(projectDir, state, latestMessage = '') {
-  if (!state || typeof state !== 'object') return null;
-  const designDir = getDesignDir(projectDir);
-  fs.mkdirSync(designDir, { recursive: true });
-  const triggerPath = path.join(designDir, 'round-trigger.json');
-  const openPins = (Array.isArray(state.pins) ? state.pins : []).filter((p) => p && p.status !== 'resolved');
-  const payload = {
-    triggerSeq: state.triggerSeq || 1,
-    round: state.round || 1,
-    openPinsCount: openPins.length,
-    latestMessage: String(latestMessage || '').slice(0, 1000),
-    triggeredAt: new Date().toISOString()
-  };
-  fs.writeFileSync(triggerPath, JSON.stringify(payload, null, 2), 'utf-8');
-  return triggerPath;
-}
+const hasUndelivered = (state) => state.triggerSeq > state.deliveredSeq;
 
-function getComposedSections(state, dirId) {
-  if (!state || !state.directions) return {};
-  if (dirId === 'MIX') {
-    const order = ['navbar', 'hero', 'features', 'pricing', 'footer'];
-    const mix = state.mixMap || {};
-    const out = {};
-    for (const sec of order) {
-      const chosen = mix[sec] && state.directions[mix[sec]] ? mix[sec] : 'A';
-      out[sec] = state.directions[chosen]?.sections?.[sec] || '';
-    }
-    return out;
-  }
-  const dir = state.directions[dirId] || state.directions.A;
-  return (dir && dir.sections) ? dir.sections : {};
-}
-
-function renderCanvasHtml(state, options = {}) {
-  const safeState = state && typeof state === 'object' ? state : createInitialState();
-  const dirId = options.direction || safeState.activeDirection || 'A';
-  const theme = options.theme === 'light' ? 'light' : 'dark';
-  const interactive = Boolean(options.interactive);
-  const versionId = options.version || null;
-  const projectDir = options.projectDir || null;
-
-  // 1. Prioridade máxima: arquivo HTML real em .design/directions/{A,B,C,current}.html (sem escape JSON!)
-  if (!versionId && projectDir && dirId !== 'MIX') {
-    const filePath = getDirectionFilePath(projectDir, dirId);
-    if (filePath && fs.existsSync(filePath)) {
-      const rawFileHtml = fs.readFileSync(filePath, 'utf-8');
-      if (rawFileHtml.trim()) {
-        const dirKey = ['A', 'B', 'C'].includes(dirId) ? dirId : 'A';
-        const dirTokens = safeState.directions?.[dirKey]?.tokens || null;
-        return injectIntoHtmlDocument(rawFileHtml, { theme, tokens: dirTokens, interactive });
-      }
-    }
-  }
-
-  let tokens;
-  let sections;
-  let customHtml = null;
-  let customCss = '';
-
-  if (dirId === 'CURRENT' && safeState.currentReferenceHtml) {
-    const baseDir = safeState.directions.A || createDefaultDirections().A;
-    tokens = baseDir.tokens;
-    sections = {};
-    customHtml = safeState.currentReferenceHtml;
-    customCss = safeState.currentReferenceCss || '';
-  } else if (versionId && Array.isArray(safeState.versions)) {
-    const snap = safeState.versions.find((v) => v.id === versionId);
-    if (snap) {
-      tokens = snap.tokens;
-      sections = snap.sections;
-      customHtml = snap.customHtml || null;
-      customCss = snap.customCss || '';
-    }
-  }
-
-  if (!tokens) {
-    const baseDir = safeState.directions[dirId === 'MIX' ? (safeState.activeDirection || 'A') : dirId] || safeState.directions.A;
-    tokens = baseDir.tokens;
-    sections = getComposedSections(safeState, dirId);
-    customHtml = dirId !== 'MIX' && baseDir.customHtml ? baseDir.customHtml : null;
-    customCss = dirId !== 'MIX' && baseDir.customCss ? baseDir.customCss : '';
-  }
-
-  const palette = theme === 'light' ? tokens.light : tokens.dark;
-  const fonts = FONT_PAIRINGS[tokens.fontPairing] || FONT_PAIRINGS['inter-jakarta'];
-  const radius = Number.isFinite(Number(tokens.radius)) ? Number(tokens.radius) : 10;
-  const padScale = tokens.density === 'compact' ? '44px' : tokens.density === 'editorial' ? '84px' : '64px';
-
-  if (versionId && Array.isArray(safeState.versions)) {
-    const snap = safeState.versions.find((v) => v.id === versionId);
-    if (snap && snap.customHtml && /<!DOCTYPE html|<html\b/i.test(snap.customHtml)) {
-      return injectIntoHtmlDocument(snap.customHtml, { theme, tokens: snap.tokens, interactive: false });
-    }
-  }
-
-  const bodyMarkup = customHtml
-    ? customHtml
-    : ['navbar', 'hero', 'features', 'pricing', 'footer']
-        .map((k) => (sections && sections[k]) || '')
-        .join('\n');
-
-  const interactiveBridge = interactive ? `
-<script>
-(function(){
-  let pickMode = false;
-  let hoverEl = null;
-  const box = document.createElement('div');
-  box.id = '__ds_hover_box';
-  box.style.cssText = 'position:fixed;pointer-events:none;z-index:99999;border:2px solid #2563eb;background:rgba(37,99,235,0.10);border-radius:6px;display:none;transition:all 80ms ease;';
-  const tag = document.createElement('div');
-  tag.style.cssText = 'position:absolute;top:-24px;left:-2px;background:#2563eb;color:#fff;font:600 11px/1 system-ui,sans-serif;padding:4px 8px;border-radius:4px;white-space:nowrap;';
-  box.appendChild(tag);
-  document.addEventListener('DOMContentLoaded', () => document.body.appendChild(box));
-  if (document.body) document.body.appendChild(box);
-
-  function describeEl(el) {
-    if (!el || el === document.body || el === document.documentElement) return null;
-    const sec = el.closest('[data-section]');
-    const sectionName = sec ? sec.getAttribute('data-section') : 'page';
-    const label = el.getAttribute('data-label') || (sec && sec === el ? sec.getAttribute('data-label') : '') || (el.tagName.toLowerCase() + (el.textContent ? ': ' + el.textContent.trim().slice(0, 36) : ''));
-    const cls = typeof el.className === 'string' && el.className.trim() ? '.' + el.className.trim().split(/\\s+/).slice(0, 2).join('.') : '';
-    const selector = '[data-section="' + sectionName + '"] ' + el.tagName.toLowerCase() + cls;
-    return { section: sectionName, label: label.trim(), selector };
-  }
-
-  window.addEventListener('message', (ev) => {
-    if (!ev.data || typeof ev.data !== 'object') return;
-    if (ev.data.type === 'ds:setPickMode') {
-      pickMode = Boolean(ev.data.enabled);
-      document.body.style.cursor = pickMode ? 'crosshair' : '';
-      if (!pickMode) box.style.display = 'none';
-    }
+/** Entrega a rodada e registra o que a IA viu: só isso poderá ser resolvido depois. */
+function deliverFeedback(projectDir) {
+  return updateState(projectDir, (state) => {
+    state.deliveredSeq = state.triggerSeq;
+    state.deliveredPinIds = openPinsOf(state).map((p) => p.id);
+    return buildFeedback(projectDir, state);
   });
+}
 
-  document.addEventListener('mousemove', (ev) => {
-    if (!pickMode) return;
-    const el = document.elementFromPoint(ev.clientX, ev.clientY);
-    if (!el || el.id === '__ds_hover_box' || el === document.body || el === document.documentElement) {
-      box.style.display = 'none';
-      return;
+function sendRound(projectDir, text) {
+  return updateState(projectDir, (state) => {
+    if (text) {
+      state.messages.push({ id: makeId('msg'), role: 'user', text: text.slice(0, 4000), createdAt: new Date().toISOString(), round: state.round });
     }
-    hoverEl = el;
-    const rect = el.getBoundingClientRect();
-    const info = describeEl(el);
-    box.style.display = 'block';
-    box.style.left = rect.left + 'px';
-    box.style.top = rect.top + 'px';
-    box.style.width = rect.width + 'px';
-    box.style.height = rect.height + 'px';
-    tag.textContent = info ? (info.section + ' · ' + info.label.slice(0, 32)) : el.tagName.toLowerCase();
-  }, true);
+    state.triggerSeq += 1;
+    state.waitingForAi = true;
+  });
+}
 
-  document.addEventListener('click', (ev) => {
-    if (!pickMode) return;
-    ev.preventDefault();
-    ev.stopPropagation();
-    const el = hoverEl || ev.target;
-    const info = describeEl(el) || { section: 'page', label: 'Elemento', selector: 'body' };
-    const docH = Math.max(document.documentElement.scrollHeight, 1);
-    const docW = Math.max(document.documentElement.scrollWidth, 1);
-    window.parent.postMessage({
-      type: 'ds:elementPicked',
-      payload: {
-        section: info.section,
-        selector: info.selector,
-        elementLabel: info.label,
-        xPct: Number(((ev.pageX / docW) * 100).toFixed(2)),
-        yPct: Number(((ev.pageY / docH) * 100).toFixed(2))
-      }
-    }, '*');
-  }, true);
-})();
-</script>` : '';
+function resolvePins(projectDir, { reply, ids = null }) {
+  return updateState(projectDir, (state) => {
+    const target = new Set(ids || state.deliveredPinIds);
+    const resolved = openPinsOf(state).filter((p) => target.has(p.id));
+    for (const pin of resolved) {
+      pin.status = 'resolved';
+      pin.aiReply = reply;
+    }
+    state.messages.push({ id: makeId('msg'), role: 'assistant', text: reply, createdAt: new Date().toISOString(), round: state.round });
+    state.round += 1;
+    state.waitingForAi = hasUndelivered(state);
+    state.deliveredPinIds = state.deliveredPinIds.filter((id) => !target.has(id));
+    return { resolved: resolved.length, stillOpen: openPinsOf(state).length, round: state.round, pending: state.waitingForAi };
+  });
+}
 
+const listenerPath = (projectDir) => path.join(getDesignDir(projectDir), '.listening');
+
+function setListening(projectDir, on) {
+  if (on) {
+    fs.mkdirSync(getDesignDir(projectDir), { recursive: true });
+    fs.writeFileSync(listenerPath(projectDir), String(process.pid));
+  } else {
+    fs.rmSync(listenerPath(projectDir), { force: true });
+  }
+}
+
+function isListening(projectDir) {
+  try {
+    return Date.now() - fs.statSync(listenerPath(projectDir)).mtimeMs < LISTENER_TTL_MS;
+  } catch {
+    return false;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Direções, Mix e preview
+// ---------------------------------------------------------------------------
+
+function describeDirections(projectDir) {
+  const out = {};
+  for (const id of FILE_IDS) {
+    const html = readDirection(projectDir, id);
+    if (!html) {
+      out[id] = { id, ready: false };
+      continue;
+    }
+    const tokens = doc.readTokens(html);
+    out[id] = {
+      id,
+      ready: true,
+      title: doc.readTitle(html),
+      description: doc.readDescription(html),
+      sections: doc.listSections(html),
+      tokens,
+      contrast: doc.checkContrast(tokens)
+    };
+  }
+  return out;
+}
+
+/** Seções do Mix: ordem da direção base, seguida das que só existem nas outras. */
+function resolveMix(state, directions) {
+  const ready = DIRECTION_IDS.filter((id) => directions[id].ready && directions[id].sections.length);
+  if (!ready.length) return { base: null, sections: [] };
+  const base = ready.includes(state.mixBase) ? state.mixBase : ready[0];
+  const sections = [];
+  for (const id of [base, ...ready.filter((d) => d !== base)]) {
+    for (const s of directions[id].sections) {
+      if (sections.some((x) => x.id === s.id)) continue;
+      const options = ready.filter((d) => directions[d].sections.some((x) => x.id === s.id));
+      const wanted = state.mixMap[s.id];
+      const from = wanted === 'NONE' || options.includes(wanted) ? wanted : (options.includes(base) ? base : 'NONE');
+      sections.push({ id: s.id, label: s.label, options, from });
+    }
+  }
+  return { base, sections };
+}
+
+function waitingPage(state, id, theme) {
+  const dark = theme !== 'light';
+  const what = id === 'MIX'
+    ? 'O Mix aparece quando houver direções prontas com seções marcadas.'
+    : id === 'CURRENT' ? 'A tela atual do projeto ainda não foi reproduzida.' : `A direção ${id} ainda não foi desenhada.`;
   return `<!DOCTYPE html>
-<html lang="pt-BR" data-theme="${theme}">
-<head>
-<meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>${escapeHtml(safeState.projectName)} — Design Preview (${escapeHtml(dirId)})</title>
-<link rel="preconnect" href="https://fonts.googleapis.com" />
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@500;600;700&family=DM+Sans:wght@400;500;600;700&family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" />
+<html lang="pt-BR"><head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><title>Aguardando</title>
 <style>
-  :root {
-    --bg-canvas: ${palette.bgCanvas};
-    --bg-surface: ${palette.bgSurface};
-    --bg-elevated: ${palette.bgElevated};
-    --text-primary: ${palette.textPrimary};
-    --text-secondary: ${palette.textSecondary};
-    --border-subtle: ${palette.border};
-    --accent: ${tokens.accent};
-    --radius: ${radius}px;
-    --section-pad: ${padScale};
-    --font-heading: ${fonts.heading};
-    --font-body: ${fonts.body};
-    --font-mono: ${fonts.mono};
-  }
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  body {
-    background: var(--bg-canvas);
-    color: var(--text-primary);
-    font-family: var(--font-body);
-    line-height: 1.55;
-    -webkit-font-smoothing: antialiased;
-  }
-  .ds-container { max-width: 1080px; margin: 0 auto; padding: 0 24px; }
-  .ds-num { font-variant-numeric: tabular-nums; }
-  .ds-nav { border-bottom: 1px solid var(--border-subtle); background: var(--bg-canvas); position: sticky; top: 0; z-index: 20; }
-  .ds-nav-inner { height: 64px; display: flex; align-items: center; justify-content: space-between; gap: 16px; }
-  .ds-brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 15px; font-family: var(--font-heading); letter-spacing: -0.02em; }
-  .ds-brand-serif { font-size: 22px; font-weight: 500; }
-  .ds-dot { width: 10px; height: 10px; border-radius: 999px; background: var(--accent); display: inline-block; }
-  .ds-mono-badge { font-family: var(--font-mono); font-size: 11px; padding: 2px 6px; border-radius: 4px; background: var(--bg-elevated); border: 1px solid var(--border-subtle); color: var(--accent); }
-  .ds-links { display: flex; align-items: center; gap: 20px; }
-  .ds-links a { color: var(--text-secondary); text-decoration: none; font-size: 14px; font-weight: 500; transition: color 150ms; }
-  .ds-links a:hover { color: var(--text-primary); }
-  .ds-nav-actions { display: flex; align-items: center; gap: 10px; }
-  .ds-btn { min-height: 40px; padding: 0 16px; border-radius: var(--radius); font: 600 14px/1 var(--font-body); border: 1px solid transparent; cursor: pointer; transition: transform 120ms, opacity 150ms, border-color 150ms; }
-  .ds-btn:active { transform: scale(0.98); }
-  .ds-btn-lg { min-height: 46px; padding: 0 22px; font-size: 15px; }
-  .ds-btn-primary { background: var(--accent); color: #ffffff; }
-  .ds-btn-secondary { background: var(--bg-surface); color: var(--text-primary); border-color: var(--border-subtle); }
-  .ds-btn-ghost { background: transparent; color: var(--text-secondary); }
-  .ds-full { width: 100%; margin-top: 18px; }
-  .ds-hero { padding: var(--section-pad) 0; }
-  .ds-hero-center { text-align: center; max-width: 760px; margin: 0 auto; }
-  .ds-badge { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 999px; font-size: 12px; font-weight: 600; background: var(--bg-surface); border: 1px solid var(--border-subtle); color: var(--text-secondary); margin-bottom: 20px; }
-  .ds-eyebrow { display: inline-block; font-size: 12px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); margin-bottom: 10px; }
-  .ds-h1 { font-family: var(--font-heading); font-size: clamp(32px, 5vw, 54px); line-height: 1.08; letter-spacing: -0.03em; margin-bottom: 18px; text-wrap: balance; }
-  .ds-h1-editorial { font-size: clamp(38px, 6vw, 64px); font-weight: 500; max-width: 900px; }
-  .ds-h2 { font-family: var(--font-heading); font-size: clamp(24px, 3.2vw, 34px); line-height: 1.15; letter-spacing: -0.025em; margin-bottom: 12px; }
-  .ds-lead { color: var(--text-secondary); font-size: 17px; max-width: 600px; margin: 0 auto 28px; }
-  .ds-hero-split .ds-lead, .ds-hero-editorial .ds-lead { margin: 0 0 24px; }
-  .ds-cta-row { display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; }
-  .ds-hero-split .ds-cta-row, .ds-hero-editorial .ds-cta-row { justify-content: flex-start; }
-  .ds-metrics { margin-top: 40px; padding-top: 28px; border-top: 1px solid var(--border-subtle); display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
-  .ds-metric strong { display: block; font-size: 22px; font-family: var(--font-heading); }
-  .ds-metric span { font-size: 13px; color: var(--text-secondary); }
-  .ds-hero-split { display: grid; grid-template-columns: 1.1fr 0.9fr; gap: 36px; align-items: center; }
-  .ds-preview-box { background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: calc(var(--radius) + 4px); overflow: hidden; }
-  .ds-preview-bar { padding: 10px 14px; border-bottom: 1px solid var(--border-subtle); display: flex; align-items: center; gap: 6px; background: var(--bg-elevated); }
-  .ds-preview-bar span { width: 9px; height: 9px; border-radius: 99px; background: var(--border-subtle); }
-  .ds-preview-bar small { margin-left: auto; font-family: var(--font-mono); font-size: 11px; color: var(--text-secondary); }
-  .ds-preview-body { padding: 18px; display: flex; flex-direction: column; gap: 12px; }
-  .ds-kpi-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-  .ds-kpi { background: var(--bg-elevated); border: 1px solid var(--border-subtle); border-radius: var(--radius); padding: 12px; }
-  .ds-kpi small { display: block; font-size: 12px; color: var(--text-secondary); }
-  .ds-kpi strong { font-size: 22px; }
-  .ds-log-line { font-family: var(--font-mono); font-size: 12px; color: var(--text-secondary); padding: 8px 10px; border-radius: 6px; background: var(--bg-canvas); border: 1px solid var(--border-subtle); display: flex; align-items: center; gap: 8px; }
-  .ds-pill-ok { background: var(--accent); color: #fff; font-size: 10px; font-weight: 700; padding: 2px 6px; border-radius: 4px; }
-  .ds-pad { padding: var(--section-pad) 0; border-top: 1px solid var(--border-subtle); }
-  .ds-sec-head { margin-bottom: 28px; max-width: 620px; }
-  .ds-grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
-  .ds-grid-2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 18px; }
-  .ds-bento { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
-  .ds-bento-wide { grid-column: span 2; }
-  .ds-card { background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: var(--radius); padding: 22px; }
-  .ds-card-featured { border-color: var(--accent); box-shadow: inset 0 1px 0 0 var(--accent); }
-  .ds-card-tag { font-family: var(--font-mono); font-size: 11px; color: var(--accent); margin-bottom: 10px; font-weight: 600; }
-  .ds-card h3 { font-family: var(--font-heading); font-size: 18px; margin-bottom: 8px; }
-  .ds-card p { font-size: 14px; color: var(--text-secondary); }
-  .ds-price { font-size: 34px; font-weight: 700; font-family: var(--font-heading); margin: 8px 0 10px; }
-  .ds-price span { font-size: 14px; font-weight: 500; color: var(--text-secondary); }
-  .ds-banner { background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: calc(var(--radius) + 4px); padding: 28px; display: flex; align-items: center; justify-content: space-between; gap: 24px; flex-wrap: wrap; }
-  .ds-banner p { color: var(--text-secondary); font-size: 15px; }
-  .ds-editorial-foot { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; flex-wrap: wrap; padding-top: 20px; border-top: 1px solid var(--border-subtle); }
-  .ds-editorial-list { display: flex; flex-direction: column; }
-  .ds-editorial-row { display: grid; grid-template-columns: 56px 260px 1fr; gap: 20px; padding: 22px 0; border-bottom: 1px solid var(--border-subtle); align-items: baseline; }
-  .ds-editorial-row span { font-family: var(--font-mono); color: var(--accent); font-size: 13px; }
-  .ds-editorial-row h3 { font-family: var(--font-heading); font-size: 20px; }
-  .ds-editorial-row p { color: var(--text-secondary); font-size: 15px; }
-  .ds-quote { background: var(--bg-surface); border: 1px solid var(--border-subtle); border-left: 3px solid var(--accent); border-radius: var(--radius); padding: 28px; font-family: var(--font-heading); font-size: 24px; line-height: 1.35; }
-  .ds-quote footer { margin-top: 14px; font-family: var(--font-body); font-size: 14px; color: var(--text-secondary); }
-  .ds-footer { border-top: 1px solid var(--border-subtle); padding: 28px 0; font-size: 13px; color: var(--text-secondary); }
-  .ds-footer-inner { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
-  @media (max-width: 780px) {
-    .ds-links { display: none; }
-    .ds-hero-split, .ds-grid-3, .ds-grid-2, .ds-bento, .ds-metrics, .ds-editorial-row { grid-template-columns: 1fr; }
-    .ds-bento-wide { grid-column: span 1; }
-  }
-${customCss ? `\n/* Custom CSS da Direção (${escapeHtml(dirId)}) */\n${customCss}\n` : ''}
-</style>
-</head>
+  body{margin:0;min-height:100vh;display:grid;place-content:center;padding:32px;font:400 22px/1.5 system-ui,sans-serif;background:${dark ? '#161716' : '#f3f3f1'};color:${dark ? '#b4b6b1' : '#565852'}}
+  main{max-width:30em}h1{margin:0 0 8px;font-size:32px;line-height:1.2;font-weight:600;color:${dark ? '#f1f2ef' : '#1b1c1a'}}p{margin:0}
+</style></head>
+<body data-studio-empty><main><h1>${escapeHtml(what)}</h1><p>Esta área atualiza sozinha assim que a IA salvar o arquivo de ${escapeHtml(state.projectName)}.</p></main></body></html>`;
+}
+
+function renderMix(projectDir, state, { theme, interactive }) {
+  const { sections } = resolveMix(state, describeDirections(projectDir));
+  const chosen = sections.filter((s) => s.from !== 'NONE');
+  if (!chosen.length) return null;
+  // Cada seção roda no próprio documento: CSS e scripts de uma direção não vazam para a outra.
+  const frames = chosen.map((s) => {
+    const inner = doc.prepareDocument(readDirection(projectDir, s.from), {
+      theme,
+      headStart: STORAGE_SHIM,
+      bodyEnd: isolateScript(s.id) + (interactive ? bridgeScript(true) : '')
+    });
+    return `<iframe data-mix-section="${escapeHtml(s.id)}" title="${escapeHtml(`${s.label} — direção ${s.from}`)}" srcdoc="${escapeHtml(inner)}"></iframe>`;
+  }).join('\n');
+  return `<!DOCTYPE html>
+<html lang="pt-BR"${theme === 'light' ? ' data-theme="light"' : ' class="dark" data-theme="dark"'}>
+<head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><title>${escapeHtml(state.projectName)} — Mix</title>
+<style>html,body{margin:0}iframe{display:block;width:100%;height:600px;border:0}</style></head>
 <body>
-${bodyMarkup}
-${interactiveBridge}
-</body>
-</html>`;
+${frames}
+${mixScript()}
+</body></html>`;
+}
+
+function renderPreview(projectDir, { id = 'A', theme = 'light', version = null, interactive = false } = {}) {
+  const state = loadState(projectDir);
+  if (id === 'MIX') return renderMix(projectDir, state, { theme, interactive }) || waitingPage(state, id, theme);
+  const html = readDirection(projectDir, id, version);
+  if (!html) return waitingPage(state, id, theme);
+  return doc.prepareDocument(html, { theme, headStart: STORAGE_SHIM, bodyEnd: interactive ? bridgeScript() : '' });
+}
+
+function setToken(projectDir, { direction, theme, name, value }) {
+  const html = DIRECTION_IDS.includes(direction) ? readDirection(projectDir, direction) : null;
+  if (!html) throw new StudioError('Essa direção ainda não foi desenhada.');
+  if (!doc.isSafeTokenValue(value)) throw new StudioError('Valor inválido para o token.');
+  const next = doc.writeToken(html, theme, name, value);
+  if (next === null) throw new StudioError(`O token ${name} não existe na direção ${direction}.`);
+  writeFileAtomic(getDirectionFilePath(projectDir, direction), next);
+}
+
+// ---------------------------------------------------------------------------
+// Versões
+// ---------------------------------------------------------------------------
+
+function createSnapshot(projectDir, label) {
+  const files = FILE_IDS.map((id) => [id, readDirection(projectDir, id)]).filter(([, html]) => html);
+  if (!files.some(([id]) => id !== 'CURRENT')) throw new StudioError('Ainda não há direção desenhada para guardar.');
+  return updateState(projectDir, (state) => {
+    const num = state.versions.reduce((max, v) => Math.max(max, Number(v.id.slice(1)) || 0), 0) + 1;
+    const snap = {
+      id: `v${num}`,
+      label: (label || `Rodada ${state.round}`).slice(0, 80),
+      createdAt: new Date().toISOString(),
+      round: state.round,
+      directions: files.map(([id]) => id)
+    };
+    for (const [id, html] of files) writeFileAtomic(getDirectionFilePath(projectDir, id, snap.id), html);
+    state.versions.push(snap);
+    return snap;
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Exportação
+// ---------------------------------------------------------------------------
+
+const isColor = (v) => /^(#[0-9a-f]{3,8}$|(rgb|hsl|oklch|oklab|lab|lch|color|color-mix)\()/i.test(v);
+
+/** Nome do token no Tailwind v4, ou null quando ele não gera utilitário. */
+function themeName(name, value) {
+  const base = name.slice(2);
+  if (/^(color|text|font|radius|shadow)-/.test(base) && !isColor(value) && !base.startsWith('font-') && !base.startsWith('shadow-')) return null;
+  if (base.startsWith('font-')) return { 'font-heading': '--font-display', 'font-body': '--font-sans', 'font-mono': '--font-code' }[base] || `--font-ds-${base.slice(5)}`;
+  if (base === 'radius') return '--radius-base';
+  if (base.startsWith('shadow-')) return `--shadow-ds-${base.slice(7)}`;
+  return isColor(value) ? `--color-${base.replace(/^color-/, '').replace(/^bg-/, '')}` : null;
 }
 
 function generateTokensCss(tokens) {
-  const safeTokens = tokens && typeof tokens === 'object' ? tokens : createDefaultDirections().A.tokens;
-  const fonts = FONT_PAIRINGS[safeTokens.fontPairing] || FONT_PAIRINGS['inter-jakarta'];
-  const radius = Number.isFinite(Number(safeTokens.radius)) ? Number(safeTokens.radius) : 10;
-
-  return `/* Design Studio — Tokens Prontos (CSS Custom Properties + Tailwind CSS v4 @theme) */
-@theme {
-  --color-accent: ${safeTokens.accent};
-  --color-canvas-light: ${safeTokens.light.bgCanvas};
-  --color-surface-light: ${safeTokens.light.bgSurface};
-  --color-canvas-dark: ${safeTokens.dark.bgCanvas};
-  --color-surface-dark: ${safeTokens.dark.bgSurface};
-  --font-heading: ${fonts.heading};
-  --font-body: ${fonts.body};
-  --font-mono: ${fonts.mono};
-  --radius-control: ${radius}px;
+  const block = (sel, entries) => `${sel} {\n${entries.map(([k, v]) => `  ${k}: ${v};`).join('\n')}\n}`;
+  const used = new Set(Object.keys(tokens.light));
+  const mapped = [];
+  for (const [name, value] of Object.entries(tokens.light)) {
+    const target = themeName(name, value);
+    if (!target || used.has(target)) continue;
+    used.add(target);
+    mapped.push([target, `var(${name})`]);
+  }
+  const darkOnly = Object.entries(tokens.dark).filter(([k, v]) => tokens.light[k] !== v);
+  return [
+    '/* Gerado pelo Design Studio a partir da direção aprovada. */',
+    '@custom-variant dark (&:where(.dark, .dark *, [data-theme="dark"], [data-theme="dark"] *));',
+    block(':root', Object.entries(tokens.light)),
+    darkOnly.length ? block('.dark,\n[data-theme="dark"]', darkOnly) : '',
+    '/* "inline" faz os utilitários lerem as variáveis acima e acompanharem o tema. */',
+    block('@theme inline', mapped)
+  ].filter(Boolean).join('\n\n') + '\n';
 }
 
-:root {
-  --bg-canvas: ${safeTokens.light.bgCanvas};
-  --bg-surface: ${safeTokens.light.bgSurface};
-  --bg-elevated: ${safeTokens.light.bgElevated};
-  --text-primary: ${safeTokens.light.textPrimary};
-  --text-secondary: ${safeTokens.light.textSecondary};
-  --border-subtle: ${safeTokens.light.border};
-  --accent: ${safeTokens.accent};
-  --radius-base: ${radius}px;
-  --font-heading: ${fonts.heading};
-  --font-body: ${fonts.body};
-  --font-mono: ${fonts.mono};
-}
+const cell = (v) => (v === undefined ? '—' : `\`${String(v).replace(/\|/g, '\\|')}\``);
 
-.dark,
-[data-theme="dark"] {
-  --bg-canvas: ${safeTokens.dark.bgCanvas};
-  --bg-surface: ${safeTokens.dark.bgSurface};
-  --bg-elevated: ${safeTokens.dark.bgElevated};
-  --text-primary: ${safeTokens.dark.textPrimary};
-  --text-secondary: ${safeTokens.dark.textSecondary};
-  --border-subtle: ${safeTokens.dark.border};
-}
-`;
-}
+function generateDesignSystemMd(projectDir, state, { source, info, mix }) {
+  const { tokens, contrast } = info;
+  let brief = '';
+  try { brief = fs.readFileSync(path.join(getDesignDir(projectDir), 'brief.md'), 'utf-8').trim(); } catch { /* opcional */ }
+  const pin = (p) => `- **${p.section}** (${p.elementLabel}): ${p.text}${p.aiReply ? ` — ${p.aiReply}` : ''}`;
+  const resolved = state.pins.filter((p) => p.status === 'resolved');
+  const open = openPinsOf(state).filter((p) => p.type !== 'approve');
+  const names = [...new Set([...Object.keys(tokens.light), ...Object.keys(tokens.dark)])];
+  const sections = mix
+    ? mix.sections.filter((s) => s.from !== 'NONE').map((s) => `- \`${s.id}\` (${s.label}): direção ${s.from}`)
+    : info.sections.map((s) => `- \`${s.id}\` (${s.label})`);
 
-function generateDesignSystemMd(state) {
-  const safe = state && typeof state === 'object' ? state : createInitialState();
-  const dirKey = safe.activeDirection === 'MIX' ? 'A' : (safe.activeDirection || 'A');
-  const dir = (safe.directions && safe.directions[dirKey]) || createDefaultDirections().A;
-  const t = dir.tokens;
-  const fonts = FONT_PAIRINGS[t.fontPairing] || FONT_PAIRINGS['inter-jakarta'];
-  const resolvedPins = (Array.isArray(safe.pins) ? safe.pins : []).filter((p) => p && p.status === 'resolved');
-  const openPins = (Array.isArray(safe.pins) ? safe.pins : []).filter((p) => p && p.status !== 'resolved');
+  return `# Contrato visual — ${state.projectName}
 
-  return `# 🎨 Contrato Visual Aprovado — ${safe.projectName}
+- **Direção aprovada:** ${mix ? `Mix, com tokens da direção ${source}` : `${source}${info.title ? ` — ${info.title}` : ''}`}
+- **Exportado em:** ${new Date().toISOString()}
+- **Rodadas:** ${state.round} · **Versões guardadas:** ${state.versions.length}
 
-> Gerado pelo **Design Studio Co-Pilot (Enterprise AI Suite)** em ${new Date().toISOString()}  
-> **Direção Aprovada:** ${safe.activeDirection === 'MIX' ? `Composição Híbrida (Mix A/B/C)` : dir.label}  
-> **Versões Iteradas:** ${(safe.versions || []).length} | **Rodada Atual:** #${safe.round || 1}
+## Contexto
+${brief || '_Sem `.design/brief.md`._'}
 
----
+## Tokens
+Lidos do HTML aprovado (\`directions/${source}.html\`).
 
-## 1. Contexto & Direção Criativa
-- **Objetivo:** ${safe.brief?.objective || '-'}
-- **Público-alvo:** ${safe.brief?.audience || '-'}
-- **Tom Visual:** ${safe.brief?.mood || '-'}
-- **Anti-referências (Proibido):** ${safe.brief?.antiReferences || '-'}
-
----
-
-## 2. Tokens Oficiais Dual-Theme (Light & Dark)
-
-| Token | ☀️ Modo Claro | 🌙 Modo Escuro |
+| Token | Claro | Escuro |
 | :--- | :--- | :--- |
-| \`--bg-canvas\` | \`${t.light.bgCanvas}\` | \`${t.dark.bgCanvas}\` |
-| \`--bg-surface\` | \`${t.light.bgSurface}\` | \`${t.dark.bgSurface}\` |
-| \`--bg-elevated\` | \`${t.light.bgElevated}\` | \`${t.dark.bgElevated}\` |
-| \`--text-primary\` | \`${t.light.textPrimary}\` | \`${t.dark.textPrimary}\` |
-| \`--text-secondary\` | \`${t.light.textSecondary}\` | \`${t.dark.textSecondary}\` |
-| \`--border-subtle\` | \`${t.light.border}\` | \`${t.dark.border}\` |
-| \`--accent\` | \`${t.accent}\` | \`${t.accent}\` |
+${names.map((n) => `| \`${n}\` | ${cell(tokens.light[n])} | ${cell(tokens.dark[n])} |`).join('\n')}
 
-- **Tipografia Títulos:** \`${fonts.heading}\`
-- **Tipografia Corpo:** \`${fonts.body}\`
-- **Tipografia Monoespaçada:** \`${fonts.mono}\`
-- **Raio Base:** \`${t.radius}px\` | **Densidade:** \`${t.density}\`
+### Contraste dos pares principais
+${contrast.map((c) => `- ${c.theme === 'light' ? 'Claro' : 'Escuro'}: \`${c.fg}\` sobre \`${c.bg}\` — ${c.ratio === null ? 'não medido (formato de cor)' : `${c.ratio}:1 ${c.ok ? '(passa em AA)' : '(abaixo de 4,5:1)'}`}`).join('\n')}
 
----
+## Seções
+${sections.join('\n') || '- Nenhuma seção marcada com `data-section`.'}
 
-## 3. Mapa de Seções Aprovado
-${safe.activeDirection === 'MIX'
-  ? Object.entries(safe.mixMap || {}).map(([sec, d]) => `- **${sec}:** Direção \`${d}\``).join('\n')
-  : `- Todas as seções seguem a **${dir.label}** (\`navbar\` → \`hero\` → \`features\` → \`pricing\` → \`footer\`).`}
+## Decisões da revisão
+${resolved.map(pin).join('\n') || '- Nenhum comentário resolvido.'}
 
----
+## Pendências
+${open.map(pin).join('\n') || '- Nenhuma.'}
 
-## 4. Decisões de Revisão (Pinos & Feedback)
-- **Pinos Resolvidos (${resolvedPins.length}):**
-${resolvedPins.length ? resolvedPins.map((p) => `  - [${p.type}] \`${p.section}\` (${p.elementLabel}): ${p.text}${p.aiReply ? ` → *Resolução:* ${p.aiReply}` : ''}`).join('\n') : '  - Nenhum ajuste registrado ainda.'}
-- **Pinos Abertos (${openPins.length}):**
-${openPins.length ? openPins.map((p) => `  - [${p.type}] \`${p.section}\` (${p.elementLabel}): ${p.text}`).join('\n') : '  - Zero pendências abertas.'}
-
----
-
-## 5. Artefatos Prontos para Implementação
-- Tokens JSON: \`.design/tokens.json\`
-- CSS Variables + Tailwind v4 \`@theme\`: \`.design/tokens.css\`
-- Protótipo HTML Aprovado: \`.design/approved-prototype.html\`
+## Arquivos
+- \`tokens.json\` e \`tokens.css\` (variáveis CSS + Tailwind v4 \`@theme\`)
+- \`approved-prototype.html\`: referência visual${mix ? '. No Mix, cada seção está num iframe; reescreva como uma página só ao implementar' : ''}
 `;
-}
-
-function createSnapshot(projectDir, label) {
-  const state = loadState(projectDir);
-  const nextNum = (Array.isArray(state.versions) ? state.versions.length : 0) + 1;
-  const dirKey = state.activeDirection === 'MIX' ? 'A' : (state.activeDirection || 'A');
-  const dir = state.directions[dirKey] || state.directions.A;
-  const dirFile = getDirectionFilePath(projectDir, state.activeDirection || 'A');
-  const fileHtml = dirFile && fs.existsSync(dirFile) ? fs.readFileSync(dirFile, 'utf-8') : null;
-  const snap = {
-    id: `v${nextNum}`,
-    label: label || `v${nextNum} · Rodada #${state.round || 1}`,
-    createdAt: new Date().toISOString(),
-    activeDirection: state.activeDirection || 'A',
-    tokens: JSON.parse(JSON.stringify(dir.tokens)),
-    sections: JSON.parse(JSON.stringify(getComposedSections(state, state.activeDirection || 'A'))),
-    customHtml: fileHtml || dir.customHtml || null,
-    customCss: dir.customCss || '',
-    summary: label || `Snapshot automático da direção ${state.activeDirection}`
-  };
-  if (!Array.isArray(state.versions)) state.versions = [];
-  state.versions.push(snap);
-  saveState(projectDir, state);
-  return snap;
 }
 
 function exportApprovedArtifacts(projectDir) {
   const state = loadState(projectDir);
-  const designDir = getDesignDir(projectDir);
-  fs.mkdirSync(designDir, { recursive: true });
+  const directions = describeDirections(projectDir);
+  const id = state.activeDirection;
+  if (id === 'CURRENT') throw new StudioError('“Atual” é só a referência. Escolha A, B, C ou o Mix para aprovar.');
+  const mix = id === 'MIX' ? resolveMix(state, directions) : null;
+  const source = mix ? mix.base : id;
+  const info = source && directions[source];
+  if (!info || !info.ready || (mix && !mix.sections.some((s) => s.from !== 'NONE'))) {
+    throw new StudioError(`A direção ${id === 'MIX' ? 'Mix' : id} ainda não foi desenhada.`);
+  }
+  // Sem os tokens no HTML não há o que exportar: inventar um padrão geraria um contrato falso.
+  if (info.tokens.missing.length) {
+    throw new StudioError(`A direção ${source} não declara todos os tokens em <style id="ds-tokens">.`, { missing: info.tokens.missing, direction: source });
+  }
 
-  const dirKey = state.activeDirection === 'MIX' ? 'A' : (state.activeDirection || 'A');
-  const dir = state.directions[dirKey] || state.directions.A;
-
-  const mdPath = path.join(designDir, 'DESIGN_SYSTEM.md');
-  const jsonPath = path.join(designDir, 'tokens.json');
-  const cssPath = path.join(designDir, 'tokens.css');
-  const htmlPath = path.join(designDir, 'approved-prototype.html');
-
-  const tokensPayload = {
-    $schema: 'https://tr.designtokens.org/format/',
+  const dir = getDesignDir(projectDir);
+  const files = {
+    designSystemMd: path.join(dir, 'DESIGN_SYSTEM.md'),
+    tokensJson: path.join(dir, 'tokens.json'),
+    tokensCss: path.join(dir, 'tokens.css'),
+    approvedHtml: path.join(dir, 'approved-prototype.html')
+  };
+  const prototype = mix
+    ? renderMix(projectDir, state, { theme: state.activeTheme, interactive: false })
+    : doc.prepareDocument(readDirection(projectDir, id), { theme: state.activeTheme });
+  writeFileAtomic(files.designSystemMd, generateDesignSystemMd(projectDir, state, { source, info, mix }));
+  writeFileAtomic(files.tokensJson, JSON.stringify({
     projectName: state.projectName,
-    approvedDirection: state.activeDirection,
-    mixMap: state.mixMap,
-    tokens: dir.tokens,
-    fonts: FONT_PAIRINGS[dir.tokens.fontPairing] || FONT_PAIRINGS['inter-jakarta'],
+    approvedDirection: id,
+    tokensFrom: source,
+    mix: mix ? Object.fromEntries(mix.sections.map((s) => [s.id, s.from])) : null,
+    light: info.tokens.light,
+    dark: info.tokens.dark,
     exportedAt: new Date().toISOString()
-  };
+  }, null, 2));
+  writeFileAtomic(files.tokensCss, generateTokensCss(info.tokens));
+  writeFileAtomic(files.approvedHtml, prototype);
 
-  fs.writeFileSync(mdPath, generateDesignSystemMd(state), 'utf-8');
-  fs.writeFileSync(jsonPath, JSON.stringify(tokensPayload, null, 2), 'utf-8');
-  fs.writeFileSync(cssPath, generateTokensCss(dir.tokens), 'utf-8');
-  fs.writeFileSync(htmlPath, renderCanvasHtml(state, { projectDir, direction: state.activeDirection, theme: state.activeTheme || 'dark', interactive: false }), 'utf-8');
-
-  return {
-    designSystemMd: mdPath,
-    tokensJson: jsonPath,
-    tokensCss: cssPath,
-    approvedHtml: htmlPath
-  };
+  const warnings = info.contrast.filter((c) => c.ok === false)
+    .map((c) => `Contraste ${c.ratio}:1 no tema ${c.theme === 'light' ? 'claro' : 'escuro'} (${c.fg} sobre ${c.bg}); o mínimo é 4,5:1.`);
+  if (!info.tokens.hasDark) warnings.push('A direção não define tema escuro.');
+  const pending = openPinsOf(state).filter((p) => p.type !== 'approve').length;
+  if (pending) warnings.push(`${pending} comentário(s) ainda em aberto.`);
+  return { files, warnings };
 }
 
 module.exports = {
-  FONT_PAIRINGS,
-  escapeHtml,
+  DIRECTION_IDS,
+  VIEW_IDS,
+  StudioError,
   makeId,
   getDesignDir,
   getDirectionsDir,
   getDirectionFilePath,
-  injectIntoHtmlDocument,
-  createDefaultDirections,
-  createInitialState,
+  readDirection,
+  writeFileAtomic,
   loadState,
-  saveState,
-  writeCompactFeedback,
-  writeRoundTrigger,
-  getComposedSections,
-  renderCanvasHtml,
-  generateTokensCss,
-  generateDesignSystemMd,
+  updateState,
+  hasUndelivered,
+  deliverFeedback,
+  sendRound,
+  resolvePins,
+  setListening,
+  isListening,
+  describeDirections,
+  resolveMix,
+  renderPreview,
+  setToken,
   createSnapshot,
+  generateTokensCss,
   exportApprovedArtifacts
 };
