@@ -102,6 +102,7 @@ if (fs.existsSync(preCmdPath)) {
 // 4. Subagentes Especialistas (agents/)
 const expectedAgents = [
   'cartographer.agent.md',
+  'design-director.agent.md',
   'route-guard.agent.md',
   'ui-craftsman.agent.md',
   'falsifier.agent.md',
@@ -132,9 +133,10 @@ if (fs.existsSync(agentsDir)) {
   report('Subagentes', 'Diretório agents/', 'FAIL', 'Pasta agents/ não encontrada');
 }
 
-// 5. As 10 Skills do Ecossistema
+// 5. As 11 Skills do Ecossistema
 const expectedSkills = [
   'audit-code-full',
+  'design-studio',
   'frontend-craftsman',
   'mobile-converter',
   'hybrid-orchestrator',
@@ -191,18 +193,18 @@ const opencodeHasStale = fs.existsSync(opencodeAgentsDir) && fs.readdirSync(open
 const opencodeAgentValid = fs.existsSync(opencodeCartAgent) && !opencodeHasStale && /mode:\s*subagent/.test(fs.readFileSync(opencodeCartAgent, 'utf-8'));
 
 if (fs.existsSync(opencodeGlobalSkill) && fs.existsSync(opencodeGlobalCmd) && opencodeAgentValid) {
-  report('Integrações', 'OpenCode (Skills, Commands & 11 Agents)', 'PASS', 'Skills, comandos /orch e 11 subagentes nativos (mode: subagent) em ~/.config/opencode/');
+  report('Integrações', 'OpenCode (Skills, Commands & 12 Agents)', 'PASS', 'Skills, comandos /orch, /design-studio e 12 subagentes nativos (mode: subagent) em ~/.config/opencode/');
 } else {
-  report('Integrações', 'OpenCode (Skills, Commands & 11 Agents)', 'WARN', 'Skills/comandos/agentes nativos do OpenCode ausentes ou desatualizados. Execute: npm run install:both');
+  report('Integrações', 'OpenCode (Skills, Commands & 12 Agents)', 'WARN', 'Skills/comandos/agentes nativos do OpenCode ausentes ou desatualizados. Execute: npm run install:both');
 }
 
 const claudeAgentsDir = path.join(homeDir, '.claude', 'agents');
 const claudeCartAgent = path.join(claudeAgentsDir, 'cartographer.md');
 const claudeHasStale = fs.existsSync(claudeAgentsDir) && fs.readdirSync(claudeAgentsDir).some((f) => f.endsWith('.agent.md'));
 if (fs.existsSync(claudeCartAgent) && !claudeHasStale && /tools:\s*Read/i.test(fs.readFileSync(claudeCartAgent, 'utf-8'))) {
-  report('Integrações', 'Claude Code (Skills & 11 Agents)', 'PASS', '11 subagentes nativos (<name>.md com Read/Grep/Glob/Bash) sincronizados em ~/.claude/agents/');
+  report('Integrações', 'Claude Code (Skills & 12 Agents)', 'PASS', '12 subagentes nativos (<name>.md com Read/Grep/Glob/Bash) sincronizados em ~/.claude/agents/');
 } else {
-  report('Integrações', 'Claude Code (Skills & 11 Agents)', 'WARN', 'Subagentes nativos do Claude Code ausentes ou no formato legado. Execute: npm run install:both');
+  report('Integrações', 'Claude Code (Skills & 12 Agents)', 'WARN', 'Subagentes nativos do Claude Code ausentes ou no formato legado. Execute: npm run install:both');
 }
 
 // 7. Auditoria de Segredos Rastreados no Git

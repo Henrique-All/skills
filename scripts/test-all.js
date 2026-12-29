@@ -13,7 +13,7 @@ const rootPkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), '
 
 console.log('===============================================================');
 console.log(`🧪 MONOREPO CI — VALIDANDO ENTERPRISE AI SUITE v${rootPkg.version}`);
-console.log('   (10 Skills + Plugin Oficial + 11 Subagentes + Hooks Reativos)');
+console.log('   (11 Skills + Plugin Oficial + 12 Subagentes + Hooks Reativos)');
 console.log('===============================================================\n');
 
 let hasFailures = false;
@@ -96,9 +96,10 @@ try {
 }
 
 // 2. VALIDAR SUBAGENTES DEDICADOS
-console.log('\n🤖 [2/3] Validando 11 Subagentes Especialistas (agents/)...');
+console.log('\n🤖 [2/3] Validando 12 Subagentes Especialistas (agents/)...');
 const expectedSubagents = [
   'cartographer.agent.md',
+  'design-director.agent.md',
   'route-guard.agent.md',
   'ui-craftsman.agent.md',
   'falsifier.agent.md',
@@ -134,15 +135,15 @@ for (const agentFile of expectedSubagents) {
 }
 
 // 3. VALIDAR SKILLS INDIVIDUAIS
-console.log('\n📚 [3/3] Validando Testes Unitários de Cada uma das 10 Skills...');
+console.log('\n📚 [3/3] Validando Testes Unitários de Cada uma das 11 Skills...');
 const entries = fs.readdirSync(rootDir, { withFileTypes: true });
 const skillDirs = entries
   .filter((e) => e.isDirectory() && !e.name.startsWith('.') && e.name !== 'node_modules' && e.name !== 'scripts' && e.name !== 'agents' && e.name !== 'rules')
   .filter((e) => fs.existsSync(path.join(rootDir, e.name, 'SKILL.md')))
   .map((e) => e.name);
 
-if (skillDirs.length !== 10) {
-  console.error(`   ❌ Contagem de skills divergente: ${skillDirs.length} (esperado 10)`);
+if (skillDirs.length !== 11) {
+  console.error(`   ❌ Contagem de skills divergente: ${skillDirs.length} (esperado 11)`);
   hasFailures = true;
 }
 

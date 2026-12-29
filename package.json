@@ -8,6 +8,7 @@
   "scripts": {
     "test": "node scripts/test-all.js",
     "doctor": "node scripts/doctor.js",
+    "studio": "node bin/orch.js studio",
     "benchmark:tokens": "node scripts/benchmark-tokens.js",
     "init:suite": "node scripts/init.js",
     "install:all": "node install.js --global --target=all",
@@ -34,6 +35,7 @@
     "db-sentinel",
     "test-forge",
     "audit-code-full",
+    "design-studio",
     "orch"
   ],
   "author": "Henrique Alves",
