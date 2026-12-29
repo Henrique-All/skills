@@ -5,6 +5,24 @@ Todas as alterações notáveis deste projeto serão documentadas neste arquivo.
 O formato é baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/),
 e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
+## [2.9.0] - 2026-12-29 — 🎨 Design Studio
+
+### Nova skill `design-studio` (`orch studio`) e 12º subagente `design-director`
+- **Direções em HTML real:** a IA estuda o projeto e desenha `.design/directions/{A,B,C}.html` (e `current.html`, a tela atual). O servidor local (`127.0.0.1:4173`, zero dependências) recarrega o preview ao vivo e mantém a rolagem.
+- **Comentários sobre o design (tecla `C`):** o pino fica preso ao elemento clicado. `wait-feedback` entrega a rodada à IA, e `resolve-pins` só resolve o que foi entregue.
+- **Comparação, versões e Mix:** direções, tela atual e versões lado a lado; no Mix, cada seção roda isolada, sem conflito de CSS.
+
+### Revisão da skill antes do lançamento
+- **Visual genérico:** removidos os três modelos prontos que apareciam antes de a IA desenhar. O playbook agora parte do assunto, da marca e dos dados do projeto, e lista os sinais de design automático a evitar.
+- **Novo `studio-cli.js review`:** prints em claro/escuro e desktop/celular, contraste, estouro de largura, sobreposição, erros de console e checagem dos tokens. É obrigatório antes de mostrar ao usuário.
+- **Exportação:** `tokens.css`, `tokens.json` e `DESIGN_SYSTEM.md` saíam com valores padrão, não com os do design aprovado. Agora são lidos do HTML, e a exportação falha se faltarem tokens.
+- **Mix e aba Tokens** ignoravam os arquivos HTML. Agora o Mix usa as seções reais, e a edição de um token é gravada no arquivo.
+- **Perda de dados:** um `state.json` lido pela metade apagava conversa e pinos. A gravação agora é atômica, com trava e cópia de segurança.
+- **Segurança:** o servidor aceitava alterações de qualquer site aberto no navegador, e elas chegavam à IA. Agora confere Host, origem e tipo de conteúdo, e os protótipos rodam em sandbox.
+- **Interface do Studio** refeita: sem botões cortados, com ícones SVG, contraste AA, prévia com largura real de tela e aviso de quando a IA está ouvindo.
+- `design-studio.mdc` e `AGENTS.md` não mandam mais editar `state.json`.
+- **`visual-check.js` (compartilhado):** o tema da página é decidido pela mediana de vários pontos; um botão escuro no centro da tela não gera mais falso "tema não aplicado".
+
 ## [2.8.2] - 2026-12-22 — 🛑 Firewall de Comandos Ativo no Claude Code
 
 ### 🐛 Corrigido
@@ -18,13 +36,6 @@ e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR
 - Novo `scripts/test-claude-hooks.js` (rodado pelo `npm test`): registro do hook, idempotência, preservação do `settings.json`, JSON inválido, `--dry-run`, instalação global real em HOME temporário e bloqueio de `rm -rf ~` a partir de outro projeto.
 
 ## [2.8.1] - 2026-11-09 — 🛡️ Auditoria Geral de Engenharia, Hardening de Segurança, Isolamento VM, Unificação de Versões & Higiene do Monorepo
-
-### 🎨 Nova Skill `design-studio` (`orch studio`) & Subagente `design-director` (11 Skills / 12 Subagentes)
-- **Co-Piloto de Planejamento Visual Híbrido (Skill + Studio Local Ao Vivo):**
-  - Servidor local zero-dependência (`design-studio/scripts/studio-server.js`, vinculado estritamente a `127.0.0.1:4173`) com **Live Sync via SSE (`/api/events`)** que atualiza o navegador em tempo real sempre que a IA edita `.design/state.json`.
-  - **Pinos de Revisão estilo Figma (tecla `C`):** clique direto em qualquer seção/elemento do preview para marcar `❌ Não gostei`, `💡 Ideia`, `🎨 Estilo` ou `✅ Gostei`, além de painel de chat integrado que grava `.design/feedback.json` (zero API Key extra — compatível com Antigravity, OpenCode, ChatGPT Codex e Claude Code).
-  - **3 Direções A/B/C + Mixer de Seções + Histórico de Versões (`v1`, `v2`, `v3`...) + Controles de Tokens Ao Vivo:** alterne Light/Dark e Desktop/Tablet/Mobile, compare versões lado a lado e exporte `.design/DESIGN_SYSTEM.md`, `.design/tokens.json`, `.design/tokens.css` (CSS Variables + Tailwind CSS v4 `@theme`) e `.design/approved-prototype.html`.
-  - Novo comando CLI `npm run studio` / `node bin/orch.js studio [dir]` e 12º subagente especialista `agents/design-director.agent.md`.
 
 ### 🐛 Fix Crítico no `/orch` (Plano de Ação Técnico Real no Turno 1) & Suporte OpenCode / ChatGPT Codex
 - **Correção da regressão do `orch/SKILL.md` (fim do `.plan/PLAN.md` genérico):** Removida a trava `"ZERO TOKENS DE LEITURA NA LLM"` da v2.8.0 que proibia o agente de ler os arquivos da demanda no Turno 1 e o obrigava a parar apenas com o Scorecard estático. O protocolo híbrido agora exige:

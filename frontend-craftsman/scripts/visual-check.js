@@ -27,7 +27,7 @@
  * Saída: screenshots full-page em <out>/, relatório <out>/report.json.
  * Exit: 0 ok · 1 problemas de UI (severidade error) · 2 não foi possível verificar.
  *
- * ATENÇÃO: arquivo idêntico em frontend-craftsman/scripts e mobile-converter/scripts.
+ * ATENÇÃO: cópia de shared/visual-check.js (distribuída por scripts/sync-shared.js).
  */
 
 'use strict';
@@ -364,9 +364,14 @@ function pageAnalysis(opts) {
   }
 
   // ---------- FUNDO DA PÁGINA (para validar se o tema foi aplicado) ----------
-  const center = document.elementFromPoint(vw / 2, Math.min(vh / 2, 300)) || document.body;
-  const pb = effectiveBg(center);
-  const pageBgColor = pb.color || (pb.gradient && pb.gradient[0]) || canvas;
+  // Mediana de vários pontos: um só pode cair em cima de um botão ou card escuro.
+  const samples = [];
+  for (const fx of [0.05, 0.25, 0.5, 0.75, 0.95]) for (const fy of [0.05, 0.25, 0.5, 0.75, 0.95]) {
+    const bg = effectiveBg(document.elementFromPoint(vw * fx, vh * fy) || document.body);
+    samples.push(bg.color || (bg.gradient && bg.gradient[0]) || canvas);
+  }
+  samples.sort((x, y) => lum(x) - lum(y));
+  const pageBgColor = samples[Math.floor(samples.length / 2)];
 
   return {
     contrast: contrast.slice(0, 40),

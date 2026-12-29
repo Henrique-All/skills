@@ -31,7 +31,8 @@ const SYNC_MAP = {
   ],
   'visual-check.js': [
     'frontend-craftsman/scripts/visual-check.js',
-    'mobile-converter/scripts/visual-check.js'
+    'mobile-converter/scripts/visual-check.js',
+    'design-studio/scripts/visual-check.js'
   ]
 };
 
