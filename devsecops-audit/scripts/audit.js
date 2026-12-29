@@ -17,7 +17,7 @@ const crypto = require('crypto');
 const { execSync, execFileSync } = require('child_process');
 const core = require('./lib/suite-core');
 
-const AUDIT_VERSION = '2.7.0';
+const AUDIT_VERSION = '2.9.1';
 
 // Regras cujas evidências podem conter segredos: somente elas são mascaradas no relatório.
 const SECRET_RULE_IDS = new Set([
@@ -113,6 +113,12 @@ const selectedPilares = pilaresArg
   : (Array.isArray(config.pilaresAtivos) ? config.pilaresAtivos.map(Number) : null);
 const validExceptions = loadExceptions(config);
 const findings = [];
+
+/** Chamada de cliente HTTP (`await api.post('/login', dados)`), e não a declaração de uma rota com handler. */
+function isHttpClientCall(line) {
+  if (/=>|\bfunction\b|\breq\b|handler|controller/i.test(line)) return false;
+  return /\bawait\s/.test(line) || /\b(?:axios|api|http|client|request|supertest|agent)\s*\.(?:post|put)\b/i.test(line);
+}
 
 function maskSecret(val) {
   if (!val || val.length < 8) return '****';
@@ -523,8 +529,8 @@ for (const file of codeFiles) {
       }
 
       // 3D. RULE_JWT_MISSING_ALGORITHM_OPTION (MEDIUM)
-      const jwtVerifySimple = /(?:jwt|jsonwebtoken)\.verify\s*\(\s*[^,)]+,\s*[^,)]+\s*\)/i;
-      const jwtVerifyNoAlgo = /(?:jwt|jsonwebtoken)\.verify\s*\(\s*[^,]+,\s*[^,]+,\s*\{(?!.*algorithms)[^}]*\}\s*\)/i;
+      const jwtVerifySimple = /(?:jwt|jsonwebtoken)\.verify\s*\(\s*[^,)]+,\s*(?:[^,()]|\([^()]*\))+\s*\)/i;
+      const jwtVerifyNoAlgo = /(?:jwt|jsonwebtoken)\.verify\s*\(\s*[^,]+,\s*(?:[^,()]|\([^()]*\))+,\s*\{(?!.*algorithms)[^}]*\}\s*\)/i;
       if ((jwtVerifySimple.test(line) || jwtVerifyNoAlgo.test(line)) && !line.includes('algorithms')) {
         addFinding({
           id: 'RULE_JWT_MISSING_ALGORITHM_OPTION',
@@ -625,7 +631,7 @@ for (const file of codeFiles) {
       }
 
       // Pilar 3: Ausência de Rate Limiting em rotas críticas de autenticação
-      if (/(?:\.post|\.put)\s*\(\s*['"]\/(?:api\/)?(?:auth|login|signin|register|reset-password)['"]/i.test(line)) {
+      if (/(?:\.post|\.put)\s*\(\s*['"]\/(?:api\/)?(?:auth|login|signin|register|reset-password)['"]/i.test(line) && !isHttpClientCall(line)) {
         if (!content.includes('rateLimit') && !content.includes('limiter') && !content.includes('throttle')) {
           addFinding({
             id: 'MISSING_RATE_LIMIT_ON_AUTH',
@@ -977,7 +983,8 @@ if (!selectedPilares || selectedPilares.includes(13)) {
             line: lineNum,
             message: `Dependência "${depName}" declarada com versão irrestrita ("${depVer}"), expondo o build a ataques de Supply Chain.`,
             evidence: `"${depName}": "${depVer}"`,
-            remediation: 'Fixe versões semânticas explícitas no package.json e mantenha o lockfile versionado.'
+            remediation: 'Fixe versões semânticas explícitas no package.json e mantenha o lockfile versionado.',
+            pkg: depName
           });
         }
 
@@ -1208,8 +1215,61 @@ if (!selectedPilares || selectedPilares.includes(12)) {
 const fixedFiles = new Set();
 const backupFiles = new Set();
 const plannedFixes = [];
+const appliedFixes = [];
+const initialFindings = findings.length;
+
+// Correções de uma linha: recebem a linha (e o contexto) e devolvem a linha nova; o achado só sai se `isResolved` confirmar
+const JWT_ARG = '(?:[^,()]|\\([^()]*\\))+';
+const LINE_FIXES = {
+  FRONTEND_REVERSE_TABNABBING: {
+    action: 'Adicionado rel="noopener noreferrer".',
+    fix: (line) => (/\brel\s*=/i.test(line) ? line : line.replace(/target=(["'])_blank\1/i, (m) => `${m} rel="noopener noreferrer"`)),
+    isResolved: (line) => /rel=["'][^"']*(?:noopener|noreferrer)/i.test(line)
+  },
+  COOKIE_INSECURE_FLAGS: {
+    action: "Adicionadas as flags httpOnly, sameSite: 'strict' e secure.",
+    fix: (line) => line.replace(/(res\.cookie\([^,]+,[^,]+,\s*\{)([^}]*)(\})/g, (match, p1, p2, p3) => {
+      let opts = p2.trim();
+      if (!opts.includes('httpOnly')) opts += (opts ? ', ' : '') + 'httpOnly: true';
+      if (!opts.includes('sameSite')) opts += (opts ? ', ' : '') + "sameSite: 'strict'";
+      if (!opts.includes('secure')) opts += (opts ? ', ' : '') + 'secure: true';
+      return `${p1} ${opts} ${p3}`;
+    }),
+    isResolved: (line) => /httpOnly\s*:\s*true/i.test(line) && /sameSite\s*:/i.test(line)
+  },
+  RULE_JWT_MISSING_ALGORITHM_OPTION: {
+    action: "Adicionado algorithms: ['HS256'] em jwt.verify().",
+    fix: (line, { content }) => {
+      // Com chave pública (RS/ES/PS/EdDSA, JWKS), fixar HS256 quebraria o login: fica para revisão manual
+      if (/\b(?:RS|ES|PS)(?:256|384|512)\b|EdDSA|jwks|public_?key|BEGIN (?:RSA |EC )?PUBLIC|\.pem\b|\.pub\b|getKey/i.test(content)) return line;
+      const simple = new RegExp(`((?:jwt|jsonwebtoken)\\.verify\\s*\\(\\s*[^,)]+,\\s*${JWT_ARG}?)(\\s*\\))`, 'i');
+      const withOptions = new RegExp(`((?:jwt|jsonwebtoken)\\.verify\\s*\\(\\s*[^,]+,\\s*${JWT_ARG},\\s*\\{)([^}]*)(\\}\\s*\\))`, 'i');
+      if (withOptions.test(line)) {
+        return line.replace(withOptions, (match, p1, p2, p3) => `${p1} ${p2.trim() ? `${p2.trim().replace(/,$/, '')}, ` : ''}algorithms: ['HS256'] ${p3}`);
+      }
+      return line.replace(simple, "$1, { algorithms: ['HS256'] }$2");
+    },
+    isResolved: (line) => /\balgorithms\s*:/.test(line)
+  },
+  CORS_WILDCARD_CREDENTIALS: {
+    action: 'origin: "*" trocado por process.env.CORS_ORIGIN || false. Defina CORS_ORIGIN no ambiente.',
+    fix: (line) => line.replace(/origin\s*:\s*(['"])\*\1/, 'origin: process.env.CORS_ORIGIN || false'),
+    isResolved: (line) => !/origin\s*:\s*(['"])\*\1/.test(line)
+  },
+  JWT_SECRET_FALLBACK: {
+    action: 'Removido o valor padrão de JWT_SECRET. Defina JWT_SECRET no ambiente.',
+    fix: (line, { file }) => line.replace(/(process\.env\.JWT_SECRET)\s*\|\|\s*(?:'[^']*'|"[^"]*"|`[^`$]*`)/g, /\.tsx?$/i.test(file) ? '($1 as string)' : '$1'),
+    isResolved: (line) => !/process\.env\.JWT_SECRET\s*\|\|/.test(line)
+  },
+  ERROR_STACK_LEAK_IN_RESPONSE: {
+    action: 'Resposta com err.stack/err.message trocada por mensagem genérica.',
+    fix: (line) => line.replace(/res\.(?:send|json)\s*\(\s*(?:err|error)\.(?:stack|message)\s*\)/g, "res.json({ error: 'Internal Server Error' })"),
+    isResolved: (line) => !/res\.(?:send|json)\s*\(\s*(?:err|error)\.(?:stack|message)\s*\)/.test(line)
+  }
+};
+
 if ((shouldFix || isDryRun) && findings.length > 0) {
-  const fixableRuleIds = new Set(['FRONTEND_REVERSE_TABNABBING', 'COOKIE_INSECURE_FLAGS', 'SUPPLY_CHAIN_KNOWN_CVE']);
+  const fixableRuleIds = new Set([...Object.keys(LINE_FIXES), 'SUPPLY_CHAIN_KNOWN_CVE', 'SUPPLY_CHAIN_UNPINNED_DEPENDENCY']);
   const installCommandByLockfile = { 'package-lock.json': 'npm install', 'pnpm-lock.yaml': 'pnpm install', 'yarn.lock': 'yarn install' };
 
   // Agrupa por arquivo os índices dos achados corrigíveis
@@ -1228,6 +1288,7 @@ if ((shouldFix || isDryRun) && findings.length > 0) {
       const original = fs.readFileSync(absFile, 'utf-8');
       let updated = original;
       const fixedHere = [];
+      const actionsHere = [];
       const remediationUpdates = [];
 
       if (path.basename(absFile) === 'package.json') {
@@ -1236,6 +1297,23 @@ if ((shouldFix || isDryRun) && findings.length > 0) {
         let pkgChanged = false;
         for (const idx of indexes) {
           const f = findings[idx];
+          if (f.id === 'SUPPLY_CHAIN_UNPINNED_DEPENDENCY' && f.pkg) {
+            // Fixa "*"/"latest" na versão que o lockfile já instala; sem lockfile não há versão para escolher
+            const installed = resolveInstalledVersion(projectDir, f.pkg);
+            if (!installed) continue;
+            let pinned = false;
+            for (const section of ['dependencies', 'devDependencies']) {
+              if (!pkgObj[section] || !['*', 'latest'].includes(pkgObj[section][f.pkg])) continue;
+              pkgObj[section][f.pkg] = `^${installed}`;
+              pinned = true;
+            }
+            if (pinned) {
+              pkgChanged = true;
+              fixedHere.push(idx);
+              actionsHere.push({ id: f.id, file: relFile, line: f.line, action: `"${f.pkg}" fixado em ^${installed}, a versão do lockfile.` });
+            }
+            continue;
+          }
           if (f.id !== 'SUPPLY_CHAIN_KNOWN_CVE' || !f.pkg) continue;
           const adv = KNOWN_CVE_ADVISORIES.find((a) => a.pkg === f.pkg);
           if (!adv || !adv.patched) continue; // ex.: vm2 não tem versão corrigida e continua no relatório
@@ -1250,7 +1328,10 @@ if ((shouldFix || isDryRun) && findings.length > 0) {
             rangeIsPatched = true;
           }
           if (!rangeIsPatched) continue;
-          if (rangeChanged) pkgChanged = true;
+          if (rangeChanged) {
+            pkgChanged = true;
+            actionsHere.push({ id: f.id, file: relFile, line: f.line, action: `Range de "${f.pkg}" atualizado para ${adv.patched}.` });
+          }
           if (resolveInstalledVersion(projectDir, f.pkg)) {
             // O lockfile define a versão instalada: o alerta continua até ela ser segura
             const installCmd = installCommandByLockfile[loadLockfileIndex(projectDir).source] || 'npm install';
@@ -1264,7 +1345,7 @@ if ((shouldFix || isDryRun) && findings.length > 0) {
         }
         if (pkgChanged) updated = JSON.stringify(pkgObj, null, 2) + '\n';
       } else {
-        // Fix 1 (tabnabbing) e Fix 2 (cookie): só na linha do achado, e só se a linha passa na
+        // LINE_FIXES: só na linha do achado, e só se a linha passa na
         // mesma checagem que gerou o achado (o \r de arquivos CRLF fica preservado em cada linha)
         const lines = original.split('\n');
         for (const idx of indexes) {
@@ -1272,26 +1353,14 @@ if ((shouldFix || isDryRun) && findings.length > 0) {
           const lineIdx = (f.line || 1) - 1;
           if (lineIdx < 0 || lineIdx >= lines.length) continue;
           const before = lines[lineIdx];
-          let after = before;
-          let resolved = false;
-          if (f.id === 'FRONTEND_REVERSE_TABNABBING') {
-            if (!/\brel\s*=/i.test(before)) {
-              after = before.replace(/target=(["'])_blank\1/i, (m) => `${m} rel="noopener noreferrer"`);
-            }
-            resolved = /rel=["'][^"']*(?:noopener|noreferrer)/i.test(after);
-          } else if (f.id === 'COOKIE_INSECURE_FLAGS') {
-            after = before.replace(/(res\.cookie\([^,]+,[^,]+,\s*\{)([^}]*)(\})/g, (match, p1, p2, p3) => {
-              let opts = p2.trim();
-              if (!opts.includes('httpOnly')) opts += (opts ? ', ' : '') + 'httpOnly: true';
-              if (!opts.includes('sameSite')) opts += (opts ? ', ' : '') + "sameSite: 'strict'";
-              if (!opts.includes('secure')) opts += (opts ? ', ' : '') + 'secure: true';
-              return `${p1} ${opts} ${p3}`;
-            });
-            resolved = /httpOnly\s*:\s*true/i.test(after) && /sameSite\s*:/i.test(after);
-          }
+          const fixer = LINE_FIXES[f.id];
+          if (!fixer) continue;
+          const after = fixer.fix(before, { file: relFile, content: original });
+          const resolved = fixer.isResolved(after);
           if (resolved && after !== before) {
             lines[lineIdx] = after;
             fixedHere.push(idx);
+            actionsHere.push({ id: f.id, file: relFile, line: f.line, action: fixer.action });
           }
         }
         updated = lines.join('\n');
@@ -1310,6 +1379,7 @@ if ((shouldFix || isDryRun) && findings.length > 0) {
           }
           fs.writeFileSync(absFile, updated, 'utf-8');
           fixedFiles.add(relFile);
+          appliedFixes.push(...actionsHere);
           fixedHere.forEach((idx) => fixedIndexes.add(idx));
           remediationUpdates.forEach(({ idx, text }) => { findings[idx].remediation = text; });
         }
@@ -1327,7 +1397,7 @@ if ((shouldFix || isDryRun) && findings.length > 0) {
   if (isDryRun && plannedFixes.length > 0 && !isJsonOutput && !isSarifOutput) {
     console.log(`🔍 [DRY-RUN] ${plannedFixes.length} arquivo(s) seriam corrigidos por --fix (nenhum arquivo modificado).\n`);
   } else if (fixedFiles.size > 0 && !isJsonOutput && !isSarifOutput) {
-    console.log(`🔧 [AUTO-FIX] ${fixedFiles.size} arquivo(s) corrigidos automaticamente de forma segura (backups .bak gerados).\n`);
+    console.log(`🔧 [AUTO-FIX] ${fixedFiles.size} arquivo(s) corrigidos automaticamente de forma segura ${noBackup ? '' : ' (backups .bak gerados)'}.\n`);
   }
 }
 
@@ -1351,15 +1421,74 @@ const lowCount = findings.filter((f) => f.severity === 'LOW').length;
 const isBlocked = criticalCount > 0 || highCount > 0;
 const status = isBlocked ? 'BLOQUEADO' : (mediumCount > 0 ? 'AVISOS' : 'APROVADO');
 
+// Relatório antes/depois em .code-map/. Nunca inclui trecho de regra que pode conter segredo.
+function writeRemediationReport() {
+  const cell = (text) => String(text || '').replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
+  const md = [
+    '# 🛡️ Relatório de Correção de Segurança',
+    '',
+    `- **Projeto:** \`${path.basename(path.resolve(projectDir))}\``,
+    `- **Data:** ${new Date().toISOString()}`,
+    `- **Achados antes:** ${initialFindings}`,
+    `- **Corrigidos automaticamente:** ${appliedFixes.length} em ${fixedFiles.size} arquivo(s)`,
+    `- **Restantes:** ${findings.length} (${criticalCount} críticos, ${highCount} altos, ${mediumCount} médios, ${lowCount} baixos)`,
+    `- **Status:** ${status}`,
+    '',
+    '## Correções aplicadas',
+    ''
+  ];
+  if (appliedFixes.length === 0) md.push('Nenhuma correção automática foi aplicada.');
+  else {
+    md.push('| Regra | Local | O que mudou |', '| :--- | :--- | :--- |');
+    appliedFixes.forEach((x) => md.push(`| \`${x.id}\` | \`${x.file}:${x.line || 1}\` | ${cell(x.action)} |`));
+  }
+  md.push('', '## Achados restantes', '');
+  if (findings.length === 0) md.push('Nenhum achado restante.');
+  else {
+    md.push('| Severidade | Pilar | Regra | Local | O que fazer |', '| :--- | :--- | :--- | :--- | :--- |');
+    findings.forEach((f) => md.push(`| ${f.severity} | P${f.pilar} | \`${f.id}\` | \`${f.file}:${f.line || 1}\` | ${cell(f.remediation)} |`));
+
+    // Linhas com achado de segredo ficam fora de qualquer recorte, mesmo o de outra regra vizinha
+    const secretLines = new Set(findings.filter((f) => f.pilar === 16 || SECRET_RULE_IDS.has(f.id)).map((f) => `${f.file}:${f.line}`));
+    const withSnippet = findings.filter((f) => f.line && f.pilar !== 16 && !SECRET_RULE_IDS.has(f.id) && !/(?:^|[\\/])\.env/.test(f.file)).slice(0, 25);
+    if (withSnippet.length > 0) md.push('', '### Trechos');
+    for (const f of withSnippet) {
+      const abs = path.resolve(projectDir, f.file);
+      if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) continue;
+      const src = fs.readFileSync(abs, 'utf-8').split(/\r?\n/);
+      const start = Math.max(1, f.line - 6);
+      const end = Math.min(src.length, f.line + 6);
+      const snippet = [];
+      for (let n = start; n <= end; n++) snippet.push(secretLines.has(`${f.file}:${n}`) ? '[linha omitida: pode conter segredo]' : src[n - 1].slice(0, 240));
+      md.push('', `#### \`${f.file}:L${start}-L${end}\` — \`${f.id}\` (linha ${f.line})`, '', '````', ...snippet, '````');
+    }
+  }
+  const outDir = path.join(projectDir, '.code-map');
+  fs.mkdirSync(outDir, { recursive: true });
+  fs.writeFileSync(path.join(outDir, 'security-remediation-report.md'), md.join('\n') + '\n', 'utf-8');
+}
+
+let reportFile = null;
+if ((shouldFix && !isDryRun) || args.includes('--report')) {
+  try {
+    writeRemediationReport();
+    reportFile = '.code-map/security-remediation-report.md';
+  } catch (err) {
+    console.error(`⚠️  Não foi possível gravar o relatório de correção: ${err.message}`);
+  }
+}
+
 const report = {
   version: AUDIT_VERSION,
   timestamp: new Date().toISOString(),
   summary: {
+    initialFindings,
     totalFindings: findings.length,
     critical: criticalCount,
     high: highCount,
     medium: mediumCount,
     low: lowCount,
+    autoFixedCount: appliedFixes.length,
     autoFixedFiles: Array.from(fixedFiles),
     backupFiles: Array.from(backupFiles),
     dryRun: isDryRun,
@@ -1368,8 +1497,10 @@ const report = {
     baselined: processed.meta.baselined,
     baselineUpdated: processed.meta.baselineUpdated,
     changedOnly: processed.meta.changedOnly,
-    status
+    status,
+    reportFile
   },
+  appliedFixes,
   suppressions: processed.meta.suppressed,
   findings
 };

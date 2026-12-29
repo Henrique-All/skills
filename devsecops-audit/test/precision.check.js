@@ -400,6 +400,73 @@ try {
       changedFiles.includes('untracked.ts') &&
       !changedFiles.includes('committed.ts'),
     JSON.stringify(changedFiles));
+  // G. Auto-correções defensivas expandidas (JWT algorithms, CORS wildcard, Stack Leak, Unpinned Dep e Relatório Markdown)
+  const shieldDir = path.join(fixRoot, 'shield');
+  fs.mkdirSync(shieldDir);
+  fs.writeFileSync(path.join(shieldDir, 'package.json'), JSON.stringify({
+    name: 'shield-fixture', version: '1.0.0', dependencies: { express: '*' }
+  }, null, 2));
+  fs.writeFileSync(path.join(shieldDir, 'package-lock.json'), JSON.stringify({
+    name: 'shield-fixture', lockfileVersion: 3,
+    packages: { '': {}, 'node_modules/express': { version: '4.21.2' } }
+  }, null, 2));
+  fs.writeFileSync(path.join(shieldDir, 'server.js'), [
+    'const jwt = require("jsonwebtoken");',
+    'export function setup(app, req, res, token, secret, err) {',
+    '  const corsOpts = { origin: \'*\', credentials: true };',
+    '  const decoded = jwt.verify(token, secret);',
+    '  res.send(err.stack);',
+    '  return { corsOpts, decoded };',
+    '}'
+  ].join('\n'));
+
+  const shieldFix = runAudit(shieldDir, '--fix');
+  const serverAfter = fs.readFileSync(path.join(shieldDir, 'server.js'), 'utf-8');
+  const pkgShieldAfter = JSON.parse(fs.readFileSync(path.join(shieldDir, 'package.json'), 'utf-8'));
+  const remReportPath = path.join(shieldDir, '.code-map', 'security-remediation-report.md');
+
+  check('--fix injeta algorithms: [\'HS256\'] em jwt.verify() e remove achado',
+    !shieldFix.findings.some((f) => f.id === 'RULE_JWT_MISSING_ALGORITHM_OPTION') &&
+      /algorithms:\s*\['HS256'\]/.test(serverAfter));
+  check('--fix corrige origin: "*" com credentials: true e remove achado',
+    !shieldFix.findings.some((f) => f.id === 'CORS_WILDCARD_CREDENTIALS') &&
+      /process\.env\.CORS_ORIGIN/.test(serverAfter));
+  check('--fix substitui res.send(err.stack) por resposta genérica e remove achado',
+    !shieldFix.findings.some((f) => f.id === 'ERROR_STACK_LEAK_IN_RESPONSE') &&
+      /Internal Server Error/.test(serverAfter));
+  check('--fix fixa dependência "*" no package.json usando versão do lockfile',
+    !shieldFix.findings.some((f) => f.id === 'SUPPLY_CHAIN_UNPINNED_DEPENDENCY') &&
+      pkgShieldAfter.dependencies.express === '^4.21.2');
+  check('--fix gera relatório consolidado .code-map/security-remediation-report.md',
+    fs.existsSync(remReportPath) && shieldFix.summary.autoFixedCount >= 4);
+  check('--fix grava backup .bak dos arquivos alterados', fs.existsSync(path.join(shieldDir, 'server.js.bak')));
+
+  // H. O que não pode ser corrigido às cegas e o que não pode vazar no relatório
+  const careDir = path.join(fixRoot, 'care');
+  fs.mkdirSync(careDir);
+  const rsaCode = "const publicKey = fs.readFileSync('key.pem');\nexport const check = (token) => jwt.verify(token, publicKey);\n";
+  fs.writeFileSync(path.join(careDir, 'rsa.js'), rsaCode);
+  fs.writeFileSync(path.join(careDir, 'auth.ts'), "export const secret = process.env.JWT_SECRET || 'valor-padrao-fraco-123';\nexport const ok = (t) => jwt.verify(t, getSecret(), { issuer: 'x' });\n");
+  fs.writeFileSync(path.join(careDir, 'client.js'), "export const login = async (d) => {\n  await api.post('/login', d);\n};\n");
+  fs.writeFileSync(path.join(careDir, 'routes.js'), "api.post('/login', (req, res) => res.json({}));\n");
+  fs.writeFileSync(path.join(careDir, 'keep.js'), "const secret = process.env.JWT_SECRET || 'segredo-' + suffix;\nexport function k(req, res) { res.cookie('sid', 'x'); }\n");
+  fs.writeFileSync(path.join(careDir, 'package.json'), JSON.stringify({ name: 'care', version: '1.0.0', dependencies: { express: '*' } }, null, 2));
+  const dry = runAudit(careDir, '--fix --dry-run');
+  check('--fix --dry-run não grava relatório nem altera arquivos',
+    !fs.existsSync(path.join(careDir, '.code-map')) && dry.summary.autoFixedCount === 0 && dry.summary.plannedFixes.length > 0);
+  const care = runAudit(careDir, '--fix');
+  const has = (id, file) => care.findings.some((f) => f.id === id && f.file === file);
+  check('--fix não injeta HS256 quando a chave é pública (RS256) e mantém o achado',
+    fs.readFileSync(path.join(careDir, 'rsa.js'), 'utf-8') === rsaCode && has('RULE_JWT_MISSING_ALGORITHM_OPTION', 'rsa.js'));
+  const authAfter = fs.readFileSync(path.join(careDir, 'auth.ts'), 'utf-8');
+  check('--fix remove o fallback de JWT_SECRET (TypeScript) e completa as opções de jwt.verify()',
+    authAfter.includes('(process.env.JWT_SECRET as string)') && authAfter.includes("{ issuer: 'x', algorithms: ['HS256'] }"), authAfter);
+  check('--fix não fixa versão sem lockfile', has('SUPPLY_CHAIN_UNPINNED_DEPENDENCY', 'package.json'));
+  check('Rate limit: chamada de cliente HTTP não é rota, mas api.post com handler continua acusado',
+    !has('MISSING_RATE_LIMIT_ON_AUTH', 'client.js') && has('MISSING_RATE_LIMIT_ON_AUTH', 'routes.js'),
+    care.findings.map((f) => `${f.id}@${f.file}`).join(', '));
+  const careMd = fs.readFileSync(path.join(careDir, '.code-map', 'security-remediation-report.md'), 'utf-8');
+  check('Relatório de correção não expõe segredos nos trechos', !/valor-padrao-fraco|segredo-/.test(careMd) && careMd.includes('keep.js'), careMd);
 } catch (e) {
   check('Cenários de --fix executados sem exceções', false, e.message);
 } finally {

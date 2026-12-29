@@ -57,6 +57,49 @@ try {
 }
 assert(rejectedMalicious, 'switch-version.js deve falhar com código != 0 para tags inválidas');
 
+// 4b. Integridade, ambiente e extração do pacote
+const { parseSha256Arg, buildSafeEnv, extractArchiveSafe } = require(switchPath);
+assert.strictEqual(parseSha256Arg(['--yes']), null);
+assert.strictEqual(parseSha256Arg([`--sha256=${'A'.repeat(64)}`]), 'a'.repeat(64));
+for (const bad of ['--sha256', '--sha256=', '--sha256=12345', `--sha256=${'z'.repeat(64)}`]) {
+  assert.throws(() => parseSha256Arg([bad]), /--sha256 inválido/, `deve recusar ${bad}`);
+}
+process.env.SUITE_TEST_API_TOKEN = 'valor-secreto';
+const safeEnv = buildSafeEnv('/tmp/projeto');
+delete process.env.SUITE_TEST_API_TOKEN;
+assert.strictEqual(safeEnv.SUITE_TEST_API_TOKEN, undefined, 'instalador baixado não deve receber tokens do ambiente');
+assert.strictEqual(safeEnv.TARGET_WORKSPACE, '/tmp/projeto');
+assert(Object.keys(safeEnv).some((k) => k.toLowerCase() === 'path'), 'instalador precisa do PATH');
+
+const tmpArchive = fs.mkdtempSync(path.join(os.tmpdir(), 'suite-archive-test-'));
+try {
+  const pkgDir = path.join(tmpArchive, 'src', 'skills-1.0.0');
+  const outDir = path.join(tmpArchive, 'out');
+  fs.mkdirSync(pkgDir, { recursive: true });
+  fs.mkdirSync(outDir);
+  fs.writeFileSync(path.join(pkgDir, 'install.js'), '// ok');
+  const pack = (name) => execFileSync('tar', ['-czf', `../out/${name}`, 'skills-1.0.0'], { cwd: path.join(tmpArchive, 'src') });
+  pack('ok.tar.gz');
+  extractArchiveSafe(path.join(outDir, 'ok.tar.gz'), outDir);
+  assert(fs.existsSync(path.join(outDir, 'skills-1.0.0', 'install.js')), 'deve extrair o .tar.gz da release');
+
+  fs.writeFileSync(path.join(outDir, 'bad.tar.gz'), 'não é um pacote');
+  assert.throws(() => extractArchiveSafe(path.join(outDir, 'bad.tar.gz'), outDir), /Não foi possível extrair/);
+
+  if (process.platform !== 'win32') {
+    // Alvo relativo: alguns tar já convertem links absolutos em arquivo comum
+    fs.symlinkSync('install.js', path.join(pkgDir, 'link'));
+    pack('link.tar.gz');
+    assert.throws(() => extractArchiveSafe(path.join(outDir, 'link.tar.gz'), outDir), /Link simbólico/);
+  }
+} finally {
+  fs.rmSync(tmpArchive, { recursive: true, force: true });
+}
+
+// 4c. install.js --version=<tag> precisa chegar ao seletor (antes saía com sucesso sem fazer nada)
+const viaInstall = execFileSync(process.execPath, [installPath, '--version=v2.9.0', '--dry-run'], { encoding: 'utf-8' });
+assert(viaInstall.includes('[DRY-RUN]') && viaInstall.includes('v2.9.0.tar.gz'), 'install.js --version deve delegar ao switch-version.js');
+
 // 5. Testar install.js --dry-run e criação de backup (.bak) ao sobrescrever instalação existente
 const tmpWorkspace = fs.mkdtempSync(path.join(os.tmpdir(), 'suite-install-test-'));
 try {

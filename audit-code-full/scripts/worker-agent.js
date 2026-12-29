@@ -256,6 +256,10 @@ function executeRuntimeFuzzOnFile(content, relPath, fuzzVectors) {
           if (err && err.name === 'ReferenceError') {
             break;
           }
+          // validate*/assert*/ensure* existem para lançar Error ao recusar entrada inválida: não é crash
+          if (err && err.name === 'Error' && /^(?:validate|assert|ensure)/i.test(fnName)) {
+            continue;
+          }
           if (!crashedForFn) {
             crashedForFn = true;
             runtimeResults.runtimeCrashes.push({

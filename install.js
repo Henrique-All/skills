@@ -26,7 +26,10 @@ const rawArgs = process.argv.slice(2);
 const hasVersionFlag = rawArgs.some(a => a.startsWith('--version') || a === '--switch');
 
 if (hasVersionFlag) {
-  require('./scripts/switch-version.js');
+  require('./scripts/switch-version.js').run().catch((err) => {
+    console.error(`❌ Falha durante a troca de versão: ${err.message}`);
+    process.exitCode = 1;
+  });
   return;
 }
 

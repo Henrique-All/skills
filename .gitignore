@@ -28,6 +28,10 @@ snapshots.json
 *.bak
 .audit-baseline.json
 
+# Scripts avulsos de publicação de release (usam credencial local)
+scripts/publish-*.js
+scripts/create-github-releases.js
+
 # Arquivos de sistema e logs
 .DS_Store
 Thumbs.db

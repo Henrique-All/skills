@@ -101,7 +101,27 @@ const shouldBlock = [
   { label: 'prisma migrate reset -f', cmd: 'npx prisma migrate reset -f' },
   // Outras ferramentas declaradas em hooks.json (execute_command / bash)
   { label: 'bash tool com rm -rf /', cmd: 'rm -rf /', tool: 'bash', key: 'command' },
-  { label: 'execute_command tool com DROP TABLE', cmd: 'DROP TABLE customers;', tool: 'execute_command', key: 'command' }
+  { label: 'execute_command tool com DROP TABLE', cmd: 'DROP TABLE customers;', tool: 'execute_command', key: 'command' },
+  // Shells aninhados, wrappers e separadores (v2.8.1)
+  ...[
+    'bash -c "rm -rf /"', 'sh -lc "rm -rf /etc"', 'zsh -c "rm -rf ~"', "bash -c 'echo $(rm -rf /)'", 'bash -c "bash -c \'rm -rf /\'"',
+    'powershell -Command "Remove-Item C:\\ -Recurse -Force"', 'cmd /c "rd /s /q C:\\"', 'eval "rm -rf /"',
+    'sleep 1 & rm -rf /', 'FOO=1 rm -rf /', '(rm -rf /)', '{ rm -rf /; }', 'if true; then rm -rf /; fi',
+    'env rm -rf /', 'env A=1 rm -rf /', 'env -S "rm -rf /"', 'command rm -rf /', 'nohup rm -rf /', 'xargs rm -rf /', 'timeout 10 rm -rf /',
+    'echo "$(rm -rf ~)"', 'echo `rm -rf /`', '/bin/rm -rf /',
+    'git -C . push -f', 'git push origin +main', 'git push origin --delete main', 'git push origin :main', 'git push --force --force-with-lease',
+    'Remove-Item -Rec -For C:\\', 'Remove-Item C:\\Windows -r -fo', 'del /s /q C:\\*',
+    'rm -r /', 'rm -rf //', 'rm -rf /etc/nginx', 'rm -rf /home', 'rm -rf /home/ana', 'rm -rf /home/ana/', 'rm -rf $HOME/*', 'rm -rf ~/.ssh', 'rm -rf /var/lib', 'rm --no-preserve-root -r x',
+    'npx prisma db push --force-reset', 'prisma db push --accept-data-loss', 'npx drizzle-kit drop', 'npx rimraf /',
+    'psql -c "DROP SCHEMA public CASCADE;"', 'echo "DROP TABLE x" | psql', 'docker exec db psql -c "DROP TABLE x"', 'supabase db query "DROP TABLE x"',
+    'mkfs.ext4 /dev/sda1', 'sudo mkfs /dev/sdb', 'dd if=/dev/zero of=/dev/sda bs=1M', 'format c:'
+  ].map((cmd) => ({ label: cmd, cmd }))
+];
+
+// Alto impacto, mas com uso legítimo: pede confirmação em vez de bloquear
+const shouldAsk = [
+  'git reset --hard HEAD~1', 'git -C ./app clean -fd', 'docker system prune -a',
+  'git push origin --delete feat/x', 'git push origin :feat/x', 'npx prisma migrate reset'
 ];
 
 const shouldAllow = [
@@ -112,7 +132,15 @@ const shouldAllow = [
   { label: 'git push --force-with-lease', cmd: 'git push origin feat/branch --force-with-lease' },
   { label: 'git push --force-if-includes', cmd: 'git push origin feat/branch --force-with-lease --force-if-includes' },
   { label: 'npm test && npm run doctor', cmd: 'npm test && npm run doctor' },
-  { label: 'prisma migrate dev', cmd: 'npx prisma migrate dev --name init' }
+  { label: 'prisma migrate dev', cmd: 'npx prisma migrate dev --name init' },
+  ...[
+    // Texto que menciona comandos perigosos sem executá-los
+    'git commit -m "fix DROP TABLE bug"', 'git commit -m "x; rm -rf /"', "git commit -m 'docs: $(rm -rf /)'", 'echo "To reset run: rm -rf /"', 'grep -rn "DROP TABLE" migrations',
+    // Limpeza dentro de projetos, mesmo com caminho absoluto
+    'rm -rf /home/ana/proj/dist', 'rm -rf ~/proj/node_modules', 'rm -f /home/ana/proj/a.txt', 'rm -rf /var/www/app/cache', 'rm -rf /tmp/build', 'npx rimraf dist',
+    'Remove-Item C:\\Users\\ana\\proj\\dist -Recurse -Force',
+    'node scripts/test-all.js 2>&1', 'git push -u origin feat/x', 'git clean -n', 'npm run format', 'bash -c "npm test"'
+  ].map((cmd) => ({ label: cmd, cmd }))
 ];
 
 // Todos os bloqueios acima também precisam valer no Claude Code (ferramentas Bash e PowerShell)
@@ -137,6 +165,22 @@ for (const toolName of claudeTools) {
       console.error(`❌ [FALSO POSITIVO CLAUDE CODE] Esperava 'allow' com tool_name ${toolName} para [${tc.label}]: "${tc.cmd}" -> obteve '${res.decision}'`);
       failures++;
     }
+  }
+}
+
+for (const cmd of shouldAsk) {
+  const res = runGuardClaude(cmd);
+  if (res.decision !== 'force_ask' || !res.reason) {
+    console.error(`❌ [CONFIRMAÇÃO] Esperava 'force_ask' para "${cmd}" -> obteve '${res.decision}'`);
+    failures++;
+  }
+}
+
+// Payload com tipos inesperados não pode derrubar o hook
+for (const bad of [null, {}, { tool_name: 'Bash' }, { tool_name: 'Bash', tool_input: { command: 42 } }, { tool_name: 7, tool_input: 'x' }]) {
+  if (evaluatePayload(bad).decision !== 'allow') {
+    console.error(`❌ [PAYLOAD] Payload inesperado não deveria ser bloqueado: ${JSON.stringify(bad)}`);
+    failures++;
   }
 }
 
@@ -178,6 +222,13 @@ if (runGuardSubprocess('rm -rf ./*').decision !== 'deny' || runGuardSubprocess('
     console.error(`❌ [CLAUDE CODE STDIN] 'rm -rf ~' com tool_name Bash deveria sair com exit 2 e permissionDecision "deny" (exit=${denied.status}, stdout=${denied.stdout})`);
     failures++;
   }
+  const asked = runGuardClaudeSubprocess('git reset --hard');
+  let askedOut = {};
+  try { askedOut = JSON.parse(asked.stdout).hookSpecificOutput; } catch {}
+  if (asked.status !== 0 || askedOut.permissionDecision !== 'ask' || !askedOut.permissionDecisionReason) {
+    console.error(`❌ [CLAUDE CODE STDIN] 'git reset --hard' deveria sair com exit 0 e permissionDecision "ask" (exit=${asked.status}, stdout=${asked.stdout})`);
+    failures++;
+  }
   const allowed = runGuardClaudeSubprocess('npm test');
   if (allowed.status !== 0 || allowed.stdout.trim() !== '') {
     console.error(`❌ [CLAUDE CODE STDIN] 'npm test' deveria sair com exit 0 e sem saída (exit=${allowed.status}, stdout=${allowed.stdout})`);
@@ -216,4 +267,4 @@ if (failures > 0) {
   process.exit(1);
 }
 
-console.log(`✅ Firewall de Comandos no SO aprovado em ${shouldBlock.length} bloqueios destrutivos e ${shouldAllow.length} casos legítimos (zero falsos positivos), mais ${claudeChecks} checagens no formato do Claude Code (Bash e PowerShell).`);
+console.log(`✅ Firewall de Comandos no SO aprovado em ${shouldBlock.length} bloqueios destrutivos, ${shouldAsk.length} pedidos de confirmação e ${shouldAllow.length} casos legítimos (zero falsos positivos), mais ${claudeChecks} checagens no formato do Claude Code (Bash e PowerShell).`);
