@@ -61,7 +61,7 @@ const safeSkillArgs = rawArgs.filter(a => ALLOWED_SKILL_ARGS.has(a));
 
 console.log('===============================================================');
 console.log(`🚀 INSTALADOR CENTRAL UNIFICADO — ENTERPRISE AI SUITE v${suiteVersion}`);
-console.log('   (Plugin Oficial + 11 Subagentes + Travas Reativas + 10 Skills)');
+console.log('   (Plugin Oficial + 12 Subagentes + Travas Reativas + 11 Skills)');
 console.log('===============================================================\n');
 
 function copyRecursiveSync(src, dest, ignoreList = ['node_modules', '.git', '.DS_Store']) {
@@ -130,14 +130,16 @@ function deployAntigravityPlugin(targetDir, label) {
       const srcSub = path.join(rootDir, dir);
       const destSub = path.join(targetDir, dir);
       if (fs.existsSync(srcSub)) {
-        if (fs.existsSync(destSub)) fs.rmSync(destSub, { recursive: true, force: true });
+        if (fs.existsSync(destSub)) {
+          try { fs.rmSync(destSub, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }); } catch {}
+        }
         copyRecursiveSync(srcSub, destSub);
       }
     }
 
     const targetSkillsDir = path.join(targetDir, 'skills');
     if (fs.existsSync(targetSkillsDir)) {
-      fs.rmSync(targetSkillsDir, { recursive: true, force: true });
+      try { fs.rmSync(targetSkillsDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }); } catch {}
     }
     fs.mkdirSync(targetSkillsDir, { recursive: true });
 
@@ -147,7 +149,7 @@ function deployAntigravityPlugin(targetDir, label) {
       copyRecursiveSync(srcSkill, destSkill);
     }
 
-    console.log(`   ✅ Plugin "${label}" instalado com sucesso com ${skills.length} skills e 11 subagentes!`);
+    console.log(`   ✅ Plugin "${label}" instalado com sucesso com ${skills.length} skills e 12 subagentes!`);
     return skills;
   } catch (err) {
     console.error(`   ❌ Falha ao instalar Plugin em ${label}: ${err.message}`);
@@ -310,7 +312,7 @@ console.log(isDryRun
   ? '🔍 SIMULAÇÃO (--dry-run) CONCLUÍDA SEM ALTERAR ARQUIVOS!'
   : '🎉 INSTALAÇÃO E SINCRONIZAÇÃO CONCLUÍDAS COM SUCESSO!');
 console.log('Ambientes configurados:');
-console.log('  1. Google Antigravity: Plugin Oficial + 11 Subagentes + Hooks (Desduplicado)');
+console.log('  1. Google Antigravity: Plugin Oficial + 12 Subagentes + Hooks (Desduplicado)');
 console.log('  2. ChatGPT Codex (OpenAI): Skills e Prompts em ~/.codex/skills/, ~/.agents/skills/ e .agents/skills/');
 console.log('  3. OpenCode: Skills e Comandos em ~/.config/opencode/skills/, ~/.config/opencode/commands/ e .opencode/skills/');
 console.log('  4. Claude Code: Skills e Comandos em ~/.claude/skills/ e ~/.claude/commands/ + Firewall (PreToolUse) em settings.json');

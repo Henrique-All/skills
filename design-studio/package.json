@@ -1,0 +1,13 @@
+{
+  "name": "design-studio-skill",
+  "version": "2.9.0",
+  "description": "Design Studio Co-Pilot: Skill + Studio Visual Local Ao Vivo (A/B/C, Pinos estilo Figma, Histórico de Versões e Exportação Tailwind v4 @theme)",
+  "scripts": {
+    "test": "node test/validate.js",
+    "serve": "node scripts/studio-server.js"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "license": "MIT"
+}

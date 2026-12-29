@@ -36,6 +36,12 @@ const qaCandidates = [
   path.join(rootDir, '..', 'audit-code-full', 'scripts', 'audit-full.js')
 ];
 
+const studioCandidates = [
+  path.join(rootDir, 'design-studio', 'scripts', 'studio-server.js'),
+  path.join(rootDir, 'skills', 'design-studio', 'scripts', 'studio-server.js'),
+  path.join(rootDir, '..', 'design-studio', 'scripts', 'studio-server.js')
+];
+
 const commands = {
   run: path.join(rootDir, 'scripts', 'orch-pipeline.js'),
   doctor: path.join(rootDir, 'scripts', 'doctor.js'),
@@ -43,11 +49,13 @@ const commands = {
   switch: path.join(rootDir, 'scripts', 'switch-version.js'),
   test: path.join(rootDir, 'scripts', 'test-all.js'),
   audit: auditCandidates.find((c) => fs.existsSync(c)) || null,
-  qa: qaCandidates.find((c) => fs.existsSync(c)) || null
+  qa: qaCandidates.find((c) => fs.existsSync(c)) || null,
+  studio: studioCandidates.find((c) => fs.existsSync(c)) || null
 };
 const searchedPaths = {
   audit: auditCandidates,
-  qa: qaCandidates
+  qa: qaCandidates,
+  studio: studioCandidates
 };
 
 function printHelp() {
@@ -66,6 +74,7 @@ Comandos Disponíveis:
   🧪 test              Roda a bateria de testes automatizados do ecossistema
   🔒 audit             Executa a auditoria DevSecOps dos 18 pilares OWASP
   🕵️‍♂️ qa [dir]          Executa a auditoria QA Brute-Force (4 Agentes + Code-Map)
+  🎨 studio [dir]      Abre o Design Studio Co-Pilot ao vivo no navegador (A/B/C + Pinos)
 
 Exemplos:
   orch doctor
