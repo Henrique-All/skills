@@ -2,7 +2,7 @@
   "name": "enterprise-ai-suite",
   "displayName": "Enterprise AI Engineering Suite",
   "version": "2.8.1",
-  "description": "Ecossistema de Governança, Cartografia Arquitetural, Design Engineering, QA 360° e DevSecOps com 11 Subagentes Especialistas e 10 Skills para Google Antigravity, Claude Code e Cursor.",
+  "description": "Ecossistema de Governança, Cartografia Arquitetural, Design Studio Co-Pilot, Design Engineering, QA 360° e DevSecOps com 12 Subagentes Especialistas e 11 Skills para Google Antigravity, ChatGPT Codex, OpenCode, Claude Code e Cursor.",
   "author": {
     "name": "Henrique Alves"
   },
@@ -12,6 +12,7 @@
     "orchestrator",
     "subagents",
     "devsecops",
+    "design-studio",
     "design-engineering",
     "cartography",
     "route-guard",

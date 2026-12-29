@@ -106,9 +106,9 @@ try {
   const clCount = syncAgentsToTarget(srcAgentsDir, tmpClaudeAgents, 'claude');
   const unCount = syncAgentsToTarget(srcAgentsDir, tmpUniversalAgents, 'antigravity');
 
-  assert.strictEqual(ocCount, 11, 'OpenCode deve receber todos os 11 subagentes convertidos');
-  assert.strictEqual(clCount, 11, 'Claude Code deve receber todos os 11 subagentes convertidos');
-  assert.strictEqual(unCount, 11, 'Universal deve receber todos os 11 subagentes');
+  assert.strictEqual(ocCount, 12, 'OpenCode deve receber todos os 12 subagentes convertidos');
+  assert.strictEqual(clCount, 12, 'Claude Code deve receber todos os 12 subagentes convertidos');
+  assert.strictEqual(unCount, 12, 'Universal deve receber todos os 12 subagentes');
   assert(!fs.existsSync(path.join(tmpOpenCodeAgents, 'cartographer.agent.md')), 'OpenCode nao deve manter sobra .agent.md');
   assert(!fs.existsSync(path.join(tmpClaudeAgents, 'cartographer.agent.md')), 'Claude Code nao deve manter sobra .agent.md');
   assert(!fs.existsSync(path.join(tmpUniversalAgents, 'maestro.agent.md')), 'Universal deve limpar sobra legada maestro.agent.md');

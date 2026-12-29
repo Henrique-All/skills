@@ -7,6 +7,13 @@ e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR
 
 ## [2.8.1] - 2026-11-09 — 🛡️ Auditoria Geral de Engenharia, Hardening de Segurança, Isolamento VM, Unificação de Versões & Higiene do Monorepo
 
+### 🎨 Nova Skill `design-studio` (`orch studio`) & Subagente `design-director` (11 Skills / 12 Subagentes)
+- **Co-Piloto de Planejamento Visual Híbrido (Skill + Studio Local Ao Vivo):**
+  - Servidor local zero-dependência (`design-studio/scripts/studio-server.js`, vinculado estritamente a `127.0.0.1:4173`) com **Live Sync via SSE (`/api/events`)** que atualiza o navegador em tempo real sempre que a IA edita `.design/state.json`.
+  - **Pinos de Revisão estilo Figma (tecla `C`):** clique direto em qualquer seção/elemento do preview para marcar `❌ Não gostei`, `💡 Ideia`, `🎨 Estilo` ou `✅ Gostei`, além de painel de chat integrado que grava `.design/feedback.json` (zero API Key extra — compatível com Antigravity, OpenCode, ChatGPT Codex e Claude Code).
+  - **3 Direções A/B/C + Mixer de Seções + Histórico de Versões (`v1`, `v2`, `v3`...) + Controles de Tokens Ao Vivo:** alterne Light/Dark e Desktop/Tablet/Mobile, compare versões lado a lado e exporte `.design/DESIGN_SYSTEM.md`, `.design/tokens.json`, `.design/tokens.css` (CSS Variables + Tailwind CSS v4 `@theme`) e `.design/approved-prototype.html`.
+  - Novo comando CLI `npm run studio` / `node bin/orch.js studio [dir]` e 12º subagente especialista `agents/design-director.agent.md`.
+
 ### 🐛 Fix Crítico no `/orch` (Plano de Ação Técnico Real no Turno 1) & Suporte OpenCode / ChatGPT Codex
 - **Correção da regressão do `orch/SKILL.md` (fim do `.plan/PLAN.md` genérico):** Removida a trava `"ZERO TOKENS DE LEITURA NA LLM"` da v2.8.0 que proibia o agente de ler os arquivos da demanda no Turno 1 e o obrigava a parar apenas com o Scorecard estático. O protocolo híbrido agora exige:
   1. **Passo 1:** Executar o pipeline local determinístico (`bin/orch.js run`) em 0 tokens para gerar `.code-map/INDEX.md`, o Scorecard e a base do `.plan/PLAN.md`.

@@ -1,0 +1,13 @@
+---
+description: Co-piloto interativo de planejamento visual com Studio local ao vivo (A/B/C, pinos estilo Figma, histórico de versões e exportação Tailwind v4 @theme + DESIGN_SYSTEM.md).
+globs: *
+alwaysApply: false
+---
+
+# Design Studio Co-Pilot
+
+Ao receber `@design-studio` ou `/design-studio`:
+1. Alinhe rapidamente o contexto visual (objetivo, público, referências e anti-referências).
+2. Inicialize e abra o Studio local (`node design-studio/scripts/studio-server.js .`) com 3 direções reais (A/B/C) em Dual-Theme.
+3. Leia `.design/feedback.json` em cada rodada, salve snapshots (`v1`, `v2`, `v3`), atualize `.design/state.json` ao vivo e resolva os pinos.
+4. Ao finalizar, exporte `.design/DESIGN_SYSTEM.md`, `.design/tokens.json`, `.design/tokens.css` e `.design/approved-prototype.html`.

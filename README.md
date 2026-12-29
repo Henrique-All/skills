@@ -1,6 +1,6 @@
 # ⚡ Enterprise AI Suite (v2.8.1)
 
-> **Plugin Oficial, Enxame de 11 Subagentes Especialistas, 10 Skills de Engenharia e Firewall de Segurança no SO.**  
+> **Plugin Oficial, Enxame de 12 Subagentes Especialistas, 11 Skills de Engenharia e Firewall de Segurança no SO.**  
 > Desenvolvido para apoiar agentes de IA (**Google Antigravity**, **ChatGPT Codex / OpenAI Codex**, **OpenCode**, **Claude Code**, **Cursor**, **Windsurf**, **Copilot**) com engenharia de software determinística — reduzindo alucinações de caminho e contrato por meio de evidências estáticas, isolamento de contexto e travas de ciclo de vida.
 
 [![Release](https://img.shields.io/github/v/release/Henrique-All/skills?color=brightgreen&label=release)](https://github.com/Henrique-All/skills/releases)
@@ -20,6 +20,7 @@
 | **Despacho Híbrido para Subagentes de IA** | Gera `.code-map/ai-agents-dispatch.json` com o código já estruturado para revisão semântica paralela pelos 4 agentes de IA | `audit-code-full` |
 | **Suporte Nativo a OpenCode & ChatGPT Codex** | Sincronização automática de skills completas, slash commands (`/orch`, `/db-sentinel`, etc.), prompts, `AGENTS.md` e conversão nativa dos 11 subagentes (`mode: subagent` no OpenCode e tools nativos no Claude Code/Antigravity 2.0) | `install.js` / `agent-adapters.js` |
 | **Fix `/orch` (Plano Técnico Real no Turno 1)** | Remove a trava que impedia a LLM de ler os arquivos da demanda no Turno 1: agora o pipeline local roda em 0 tokens e o agente lê cirurgicamente os arquivos-alvo para gravar o Plano de Ação Técnico real no `.plan/PLAN.md` antes de pedir `OK` | `orch/SKILL.md` / `orch-pipeline.js` |
+| **Nova Skill `design-studio` (`orch studio`)** 🆕 | Co-piloto interativo de planejamento visual (Skill + Studio Local Ao Vivo em `127.0.0.1:4173`): 3 direções A/B/C, Live Sync via SSE, pinos estilo Figma (`C`), Mixer A/B/C, histórico de versões (`v1/v2/v3`), controles de tokens ao vivo e exportação `.design/DESIGN_SYSTEM.md` + Tailwind v4 `@theme` | `design-studio` / `design-director.agent.md` |
 
 ## 📦 Recursos Consolidados — Precisão Antes de Volume
 
@@ -45,10 +46,10 @@
 - 💰 [**Economia de Tokens (Estimativa Teórica & Benchmark Real)**](#-efici%C3%AAncia-de-contexto--economia-de-tokens) — Simulação teórica de 9 turnos + benchmark reproduzível
 - 🤖 [**Como Usar no Chat**](#-como-acionar-no-chat-com-seu-agente-de-ia) — Slash commands (`/`) e regras (`@`)
 - ⚖️ [**Execução Individual vs. /orch**](#%EF%B8%8F-execu%C3%A7%C3%A3o-individual-vs-comando-mestre-orch-qual-a-diferen%C3%A7a) — Matriz comparativa de decisão
-- 📊 [**Matriz de Capacidades das 10 Skills**](#-matriz-de-capacidades-das-10-skills) — Visão geral das 10 skills
-- 🐝 [**Enxame de 11 Subagentes Especialistas**](#-enxame-de-11-subagentes-especialistas-agents) — Isolamento de contexto
+- 📊 [**Matriz de Capacidades das 11 Skills**](#-matriz-de-capacidades-das-11-skills) — Visão geral das 11 skills
+- 🐝 [**Enxame de 12 Subagentes Especialistas**](#-enxame-de-12-subagentes-especialistas-agents) — Isolamento de contexto
 - 🛑 [**Firewall de Segurança no SO (Hooks)**](#-firewall-de-seguran%C3%A7a-no-so-hooksjson) — Proteção no nível do SO
-- 🔍 [**Detalhamento Completo das 10 Skills**](#-detalhamento-das-10-skills-e-comandos-cli)
+- 🔍 [**Detalhamento Completo das 11 Skills**](#-detalhamento-das-11-skills-e-comandos-cli)
 - 🤝 [**Contribuições & Governança**](#-contribui%C3%A7%C3%B5es--governan%C3%A7a) — CI multi-versão e proteção de branch
 - 🏗️ [**Estrutura do Repositório**](#%EF%B8%8F-estrutura-do-reposit%C3%B3rio)
 
@@ -69,6 +70,10 @@ npm run init:suite
 
 # 🕵️‍♂️ Executar QA Brute-Force 360° com 4 Agentes Paralelos:
 node bin/orch.js qa .
+
+# 🎨 Abrir o Design Studio Co-Pilot ao vivo no navegador (A/B/C + Pinos + Live Sync):
+npm run studio
+# ou via CLI: node bin/orch.js studio .
 
 # 📊 Executar benchmark reproduzível de economia de tokens no repositório:
 npm run benchmark:tokens
@@ -133,8 +138,9 @@ Você pode acionar as ferramentas tanto por **linguagem natural** quanto diretam
 
 | Slash Command / Atalho | Especialidade | Exemplo de Uso no Chat |
 | :--- | :--- | :--- |
-| **`/orch`** ⭐ | **Comando Geral Mestre:** Orquestração completa das 10 skills | `/orch Implemente o checkout com Pix, Prisma e adaptação mobile` |
+| **`/orch`** ⭐ | **Comando Geral Mestre:** Orquestração completa das 11 skills | `/orch Implemente o checkout com Pix, Prisma e adaptação mobile` |
 | **`/orch --fast`** ⚡ | **Execução Cirúrgica Direta:** Rota A sem travas e com diffs atômicos | `/orch --fast Corrija a tipagem de retorno do controller de tickets` |
+| **`/design-studio`** (`orch studio`) 🎨 🆕 | **Co-Piloto de Design Ao Vivo:** Studio local com 3 direções A/B/C, pinos estilo Figma (`C`), Mixer A/B/C, versões `v1/v2/v3` e exportação Tailwind v4 | `/design-studio Planeje o visual da landing page do meu SaaS` |
 | **`/audit-code-full`** (`orch qa`) 🆕 | **QA Brute-Force 360°:** 4 agentes paralelos (crawler, VM fuzzing, UI palette, botões) + `.code-map/INDEX.md` | `/audit-code-full Execute a varredura QA 360° no projeto` |
 | **`/frontend-craftsman`** | Design Engineering sem cara de IA (Framer Motion / Tailwind v4) | `/frontend-craftsman Crie a tela de faturamento com paleta Linear` |
 | **`/mobile-converter`** | Converter tela desktop para mobile nativo (Bottom Sheets / 44px+) | `/mobile-converter Adapte a tabela de pedidos para cards no mobile` |
@@ -165,10 +171,11 @@ O **Enterprise AI Suite** possui arquitetura de **dupla camada de acionamento**:
 
 ---
 
-## 📊 Matriz de Capacidades das 10 Skills
+## 📊 Matriz de Capacidades das 11 Skills
 
 | Skill | Cobertura / Verificação | Foco Principal | Maior Diferencial Prático |
 | :--- | :---: | :--- | :--- |
+| **[`design-studio`](#11--design-studio)** 🆕 | **Live Studio + A/B/C + Pinos** | **Co-Design Interativo Ao Vivo** | Servidor local com Live Sync SSE, pinos estilo Figma (`C`), Mixer de seções A/B/C, histórico `v1/v2/v3` e exportação `.design/DESIGN_SYSTEM.md` + Tailwind v4 `@theme`. |
 | **[`hybrid-orchestrator`](#1--hybrid-orchestrator)** | **5 Vetores + Rollback** | **Governança & Execução Cirúrgica** | Trava de Permissão em 2 Turnos anti-drift + Snapshot git stash + Falsifier adversário com estresse (`falsify.js`). |
 | **[`frontend-craftsman`](#2--frontend-craftsman)** | **UX + Dual-Theme** | **Design Engineering & Anti-AI Slop** | Previne vícios visuais genéricos, molas Framer Motion, preview visual instantâneo HTML, Tailwind v4 (@theme) e `craft-audit.js`. |
 | **[`mobile-converter`](#3--mobile-converter)** | **Score 0–100 + Autofix** | **Adaptação Mobile de Alta Fidelidade** | Metamorfose Tabela ➔ Cards, Bottom Sheets com swipe `drag="y"`, Bottom Nav, simulador interativo e `mobile-audit.js --fix`. |
@@ -182,24 +189,25 @@ O **Enterprise AI Suite** possui arquitetura de **dupla camada de acionamento**:
 
 ---
 
-## 🐝 Enxame de 11 Subagentes Especialistas (`agents/`)
+## 🐝 Enxame de 12 Subagentes Especialistas (`agents/`)
 
 Os subagentes operam em **janelas de contexto limpas e descartáveis**, permitindo análises profundas sem sobrecarregar o chat principal:
 
-### Subagentes de Arquitetura, Engenharia e Segurança (7)
+### Subagentes de Arquitetura, Design, Engenharia e Segurança (8)
 1. **`cartographer.agent.md`**: Exploração arquitetural 360° em modo *Read-Only*, gerando handoffs estruturados e reduzindo a leitura bruta inicial.
-2. **`route-guard.agent.md`**: Análise de contratos de rotas, cálculo de Blast Radius e geração de schemas Zod/DTO.
-3. **`ui-craftsman.agent.md`**: Design Engineering anti-slop, molas do Framer Motion e ergonomia mobile (Bottom Sheets, 44px+).
-4. **`db-sentinel.agent.md`**: Arquiteto relacional que valida schemas Prisma/Drizzle e impede migrations destrutivas.
-5. **`test-engineer.agent.md`**: Engenheiro de QA que cria testes de integração de API e E2E Playwright reais.
-6. **`falsifier.agent.md`**: Red Teamer adversário que ataca o plano na fase pré-código com 5 vetores de estresse.
-7. **`security-auditor.agent.md`**: Portão DevSecOps dos 18 pilares OWASP e Red Team Engine (13 regras determinísticas de lógica de negócio) com exportação SARIF.
+2. **`design-director.agent.md`** 🆕: Diretor de Arte e Co-Piloto visual que conduz o Design Studio ao vivo (A/B/C, pinos estilo Figma e exportação do contrato visual Dual-Theme).
+3. **`route-guard.agent.md`**: Análise de contratos de rotas, cálculo de Blast Radius e geração de schemas Zod/DTO.
+4. **`ui-craftsman.agent.md`**: Design Engineering anti-slop, molas do Framer Motion e ergonomia mobile (Bottom Sheets, 44px+).
+5. **`db-sentinel.agent.md`**: Arquiteto relacional que valida schemas Prisma/Drizzle e impede migrations destrutivas.
+6. **`test-engineer.agent.md`**: Engenheiro de QA que cria testes de integração de API e E2E Playwright reais.
+7. **`falsifier.agent.md`**: Red Teamer adversário que ataca o plano na fase pré-código com 5 vetores de estresse.
+8. **`security-auditor.agent.md`**: Portão DevSecOps dos 18 pilares OWASP e Red Team Engine (13 regras determinísticas de lógica de negócio) com exportação SARIF.
 
 ### Subagentes de QA Brute-Force 360° (4)
-8. **`qa-crawler.agent.md`**: Mapeador de completude estrutural nas 6 camadas arquiteturais, rotas e detecção de arquivos órfãos ou código morto.
-9. **`qa-bruteforce.agent.md`**: Agente de teste de estresse que combina resultados de fuzzing em subprocesso `node:vm` com inspeção de resiliência e tratamento de erros.
-10. **`qa-ui-palette.agent.md`**: Auditor de coerência de paleta de cores, tokens de Design System, contraste WCAG AA e paridade Dual-Theme (Light/Dark).
-11. **`qa-button-action.agent.md`**: Auditor de interatividade que rastreia elementos `<button>` e gatilhos de UI para detectar botões sem handler ou com callbacks vazios.
+9. **`qa-crawler.agent.md`**: Mapeador de completude estrutural nas 6 camadas arquiteturais, rotas e detecção de arquivos órfãos ou código morto.
+10. **`qa-bruteforce.agent.md`**: Agente de teste de estresse que combina resultados de fuzzing em subprocesso `node:vm` com inspeção de resiliência e tratamento de erros.
+11. **`qa-ui-palette.agent.md`**: Auditor de coerência de paleta de cores, tokens de Design System, contraste WCAG AA e paridade Dual-Theme (Light/Dark).
+12. **`qa-button-action.agent.md`**: Auditor de interatividade que rastreia elementos `<button>` e gatilhos de UI para detectar botões sem handler ou com callbacks vazios.
 
 ---
 
@@ -209,7 +217,7 @@ O monorepo conta com firewall determinístico de comandos no SO (`pre-command-gu
 
 ---
 
-## 🔍 Detalhamento das 10 Skills e Comandos CLI
+## 🔍 Detalhamento das 11 Skills e Comandos CLI
 
 ### 1. ⚡ `hybrid-orchestrator`
 - Snapshot atômico com `git stash create` e rollback instantâneo (`node scripts/snapshot.js rollback`);
@@ -281,11 +289,17 @@ O monorepo conta com firewall determinístico de comandos no SO (`pre-command-gu
 - Fuzzing de funções exportadas em subprocesso isolado com limite de memória (`--max-old-space-size=128`), timeout por chamada e por arquivo, bloqueio de geração dinâmica de código (`codeGeneration: { strings: false, wasm: false }`) e exclusão de código de terceiros (`node_modules`, `vendor`, `.min.js`);
 - Consolidação automática em `.code-map/INDEX.md`, `.code-map/full-audit-report.json` e `.code-map/ai-agents-dispatch.json`.
 
+### 11. 🎨 `design-studio`
+- **Skill + Studio Visual Local Ao Vivo (`npm run studio` / `orch studio`):** Servidor Node.js zero-dependência em `127.0.0.1:4173` com Live Sync via SSE (atualização instantânea sem F5 quando a IA edita `.design/state.json`);
+- **Revisão Visual Estilo Figma:** Modo **Apontar & Comentar (`C`)** para clicar em qualquer elemento da página e pinar feedback (`❌ Não gostei`, `💡 Ideia`, `🎨 Estilo`, `✅ Gostei`) + painel de chat integrado conectado ao fluxo da IA (`.design/feedback.json`);
+- **Comparador A/B/C, Mixer & Histórico de Versões:** Explore 3 direções visuais em Light/Dark e Desktop/Tablet/Mobile, misture seções entre A/B/C e compare `v1` vs versão atual lado a lado;
+- **Exportação Completa (`.design/`):** Gera `.design/DESIGN_SYSTEM.md`, `.design/tokens.json`, `.design/tokens.css` (CSS Variables + Tailwind CSS v4 `@theme`) e `.design/approved-prototype.html`.
+
 ---
 
 ## 🚀 Como Instalar e Usar
 
-### 1. Instalação Unificada (Todos os Agentes e Todas as 10 Skills)
+### 1. Instalação Unificada (Todos os Agentes e Todas as 11 Skills)
 Instala simultaneamente no **Google Antigravity**, **ChatGPT Codex (OpenAI Codex)**, **OpenCode**, **Claude Code** e **Cursor Rules**:
 
 ```bash
@@ -326,7 +340,7 @@ node scripts/switch-version.js --version=v2.2.0-beta.1 --yes
 node scripts/switch-version.js v2.1.0 --dry-run
 ```
 
-### 4. Rodar Testes de Integridade (Plugin + 11 Subagentes + 10 Skills):
+### 4. Rodar Testes de Integridade (Plugin + 12 Subagentes + 11 Skills):
 ```bash
 npm test
 ```
@@ -350,8 +364,9 @@ enterprise-ai-suite/
 ├── LICENSE                # Licença MIT
 ├── bin/
 │   └── orch.js            # CLI Master da Suite (run, qa, doctor, init, switch, test, audit)
-├── agents/                # 🤖 Enxame de 11 Subagentes Especialistas (Contextos Limpos)
+├── agents/                # 🤖 Enxame de 12 Subagentes Especialistas (Contextos Limpos)
 │   ├── cartographer.agent.md     # Mapeamento 360° em modo estrito Read-Only
+│   ├── design-director.agent.md  # Diretor de Arte e Co-Piloto do Design Studio ao vivo
 │   ├── route-guard.agent.md      # Blast Radius e contratos Zod/DTO
 │   ├── ui-craftsman.agent.md     # Design Engineering anti-slop e física de molas
 │   ├── db-sentinel.agent.md      # Modelagem relacional e migrations seguras
@@ -365,6 +380,7 @@ enterprise-ai-suite/
 ├── rules/                 # 📜 Regras Globais (Zero-Trust, Anti-AI Slop)
 ├── shared/                # Núcleo comum compartilhado (suite-core.js)
 ├── audit-code-full/       # QA Brute-Force 360° com 4 agentes paralelos e code-map
+├── design-studio/         # Co-Piloto de Design Ao Vivo (Studio local A/B/C, pinos e Tailwind v4)
 ├── frontend-craftsman/    # Design Engineering, molas Framer Motion e Anti-AI Slop
 ├── mobile-converter/      # Adaptação mobile tátil, Bottom Sheets, Tab Bar e dvh
 ├── db-sentinel/           # Banco de dados, migrations zero-downtime e seeds tipados
