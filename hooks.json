@@ -2,7 +2,7 @@
   "safety-firewall": {
     "PreToolUse": [
       {
-        "matcher": "run_command|execute_command|bash",
+        "matcher": "run_command|execute_command|bash|Bash|PowerShell",
         "hooks": [
           {
             "type": "command",

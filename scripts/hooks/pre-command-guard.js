@@ -7,7 +7,20 @@
 
 const fs = require('fs');
 
-const SUPPORTED_TOOLS = new Set(['run_command', 'execute_command', 'bash']);
+// Nomes comparados em minúsculas: Antigravity usa `run_command`, Claude Code usa `Bash` (e `PowerShell` no Windows).
+const SUPPORTED_TOOLS = new Set(['run_command', 'execute_command', 'bash', 'powershell']);
+
+function isSupportedTool(toolName) {
+  return SUPPORTED_TOOLS.has(String(toolName || '').toLowerCase());
+}
+
+/**
+ * Claude Code envia `hook_event_name` + `tool_name` + `tool_input` no stdin.
+ * Antigravity envia `toolCall: { name, args }`.
+ */
+function isClaudeCodePayload(payload) {
+  return !!payload && !payload.toolCall && (typeof payload.hook_event_name === 'string' || typeof payload.tool_name === 'string');
+}
 
 const CRITICAL_TARGETS = new Set([
   '/',
@@ -180,7 +193,7 @@ function evaluatePayload(payload) {
   const args = payload?.toolCall?.args || payload?.tool_input || {};
   const cmdLine = String(args.CommandLine || args.command || args.cmd || '');
 
-  if (SUPPORTED_TOOLS.has(toolName) && cmdLine) {
+  if (isSupportedTool(toolName) && cmdLine) {
     // Checagens globais independentes de subcomando (SQL DDL destrutivo e formatação de disco)
     const globalPatterns = [
       {
@@ -218,21 +231,46 @@ function evaluatePayload(payload) {
   return { decision: 'allow' };
 }
 
-if (require.main === module) {
-  try {
-    const rawInput = fs.readFileSync(0, 'utf-8');
-    if (!rawInput || !rawInput.trim()) {
-      process.stdout.write(JSON.stringify({ decision: 'allow' }));
-      process.exit(0);
+/**
+ * Converte a decisão interna para o protocolo de saída de cada ferramenta.
+ * - Claude Code: bloqueio com `hookSpecificOutput.permissionDecision: "deny"` + exit 2 (motivo no stderr).
+ *   Liberação: nenhuma saída e exit 0 (o fluxo normal de permissões do Claude Code continua valendo).
+ * - Antigravity / formato legado: `{ decision, reason }` no stdout e exit 0.
+ */
+function formatResponse(payload, result) {
+  if (isClaudeCodePayload(payload)) {
+    if (result.decision === 'deny') {
+      return {
+        stdout: JSON.stringify({
+          hookSpecificOutput: {
+            hookEventName: 'PreToolUse',
+            permissionDecision: 'deny',
+            permissionDecisionReason: result.reason
+          }
+        }),
+        stderr: result.reason,
+        exitCode: 2
+      };
     }
-
-    const payload = JSON.parse(rawInput);
-    const result = evaluatePayload(payload);
-    process.stdout.write(JSON.stringify(result));
-  } catch (err) {
-    // Fallback gracioso em caso de payload inesperado
-    process.stdout.write(JSON.stringify({ decision: 'allow' }));
+    return { stdout: '', stderr: '', exitCode: 0 };
   }
+  return { stdout: JSON.stringify(result), stderr: '', exitCode: 0 };
 }
 
-module.exports = { evaluatePayload, inspectSubCommand, splitSubCommands };
+if (require.main === module) {
+  let response = { stdout: JSON.stringify({ decision: 'allow' }), stderr: '', exitCode: 0 };
+  try {
+    const rawInput = fs.readFileSync(0, 'utf-8');
+    if (rawInput && rawInput.trim()) {
+      const payload = JSON.parse(rawInput);
+      response = formatResponse(payload, evaluatePayload(payload));
+    }
+  } catch (err) {
+    // Fallback gracioso em caso de payload inesperado (não trava o agente por JSON malformado)
+  }
+  if (response.stdout) process.stdout.write(response.stdout);
+  if (response.stderr) process.stderr.write(response.stderr);
+  process.exitCode = response.exitCode;
+}
+
+module.exports = { evaluatePayload, formatResponse, inspectSubCommand, splitSubCommands, isClaudeCodePayload, isSupportedTool };

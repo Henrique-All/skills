@@ -4,8 +4,9 @@
  * Suite de testes automatizados para o Firewall de Comandos no SO (scripts/hooks/pre-command-guard.js).
  */
 
+const fs = require('fs');
 const path = require('path');
-const { execFileSync } = require('child_process');
+const { execFileSync, spawnSync } = require('child_process');
 const { evaluatePayload } = require('./hooks/pre-command-guard.js');
 
 const guardPath = path.join(__dirname, 'hooks', 'pre-command-guard.js');
@@ -17,6 +18,26 @@ function runGuard(commandLine, toolName = 'run_command', argKey = 'CommandLine')
       args: { [argKey]: commandLine }
     }
   });
+}
+
+// Payload real do Claude Code (stdin do hook PreToolUse)
+function runGuardClaude(commandLine, toolName = 'Bash') {
+  return evaluatePayload({
+    hook_event_name: 'PreToolUse',
+    tool_name: toolName,
+    tool_input: { command: commandLine, description: 'teste' }
+  });
+}
+
+function runGuardClaudeSubprocess(commandLine, toolName = 'Bash') {
+  const payload = {
+    session_id: 'test',
+    cwd: process.cwd(),
+    hook_event_name: 'PreToolUse',
+    tool_name: toolName,
+    tool_input: { command: commandLine }
+  };
+  return spawnSync(process.execPath, [guardPath], { input: JSON.stringify(payload), encoding: 'utf-8' });
 }
 
 function runGuardSubprocess(commandLine) {
@@ -94,7 +115,36 @@ const shouldAllow = [
   { label: 'prisma migrate dev', cmd: 'npx prisma migrate dev --name init' }
 ];
 
+// Todos os bloqueios acima também precisam valer no Claude Code (ferramentas Bash e PowerShell)
+const claudeTools = ['Bash', 'PowerShell'];
+
 let failures = 0;
+let claudeChecks = 0;
+
+for (const toolName of claudeTools) {
+  for (const tc of shouldBlock) {
+    claudeChecks++;
+    const res = runGuardClaude(tc.cmd, toolName);
+    if (res.decision !== 'deny') {
+      console.error(`❌ [FALHA DE BLOQUEIO CLAUDE CODE] Esperava 'deny' com tool_name ${toolName} para [${tc.label}]: "${tc.cmd}" -> obteve '${res.decision}'`);
+      failures++;
+    }
+  }
+  for (const tc of shouldAllow) {
+    claudeChecks++;
+    const res = runGuardClaude(tc.cmd, toolName);
+    if (res.decision !== 'allow') {
+      console.error(`❌ [FALSO POSITIVO CLAUDE CODE] Esperava 'allow' com tool_name ${toolName} para [${tc.label}]: "${tc.cmd}" -> obteve '${res.decision}'`);
+      failures++;
+    }
+  }
+}
+
+// Ferramentas que não executam comandos não podem ser bloqueadas
+if (runGuardClaude('rm -rf /', 'Read').decision !== 'allow') {
+  console.error('❌ [ESCOPO] O firewall não deve avaliar ferramentas que não executam comandos (Read)');
+  failures++;
+}
 
 for (const tc of shouldBlock) {
   const res = runGuard(tc.cmd, tc.tool || 'run_command', tc.key || 'CommandLine');
@@ -118,9 +168,52 @@ if (runGuardSubprocess('rm -rf ./*').decision !== 'deny' || runGuardSubprocess('
   failures++;
 }
 
+// Protocolo de saída do Claude Code: deny com hookSpecificOutput + exit 2; allow silencioso com exit 0
+{
+  const denied = runGuardClaudeSubprocess('rm -rf ~');
+  let parsed = null;
+  try { parsed = JSON.parse(denied.stdout); } catch {}
+  const out = parsed && parsed.hookSpecificOutput;
+  if (denied.status !== 2 || !out || out.hookEventName !== 'PreToolUse' || out.permissionDecision !== 'deny' || !out.permissionDecisionReason || !denied.stderr.includes('FIREWALL')) {
+    console.error(`❌ [CLAUDE CODE STDIN] 'rm -rf ~' com tool_name Bash deveria sair com exit 2 e permissionDecision "deny" (exit=${denied.status}, stdout=${denied.stdout})`);
+    failures++;
+  }
+  const allowed = runGuardClaudeSubprocess('npm test');
+  if (allowed.status !== 0 || allowed.stdout.trim() !== '') {
+    console.error(`❌ [CLAUDE CODE STDIN] 'npm test' deveria sair com exit 0 e sem saída (exit=${allowed.status}, stdout=${allowed.stdout})`);
+    failures++;
+  }
+}
+
+// Formato do Antigravity continua igual: { decision, reason } no stdout e exit 0
+{
+  const res = spawnSync(process.execPath, [guardPath], {
+    input: JSON.stringify({ toolCall: { name: 'run_command', args: { CommandLine: 'rm -rf ~' } } }),
+    encoding: 'utf-8'
+  });
+  let parsed = null;
+  try { parsed = JSON.parse(res.stdout); } catch {}
+  if (res.status !== 0 || !parsed || parsed.decision !== 'deny' || parsed.hookSpecificOutput) {
+    console.error(`❌ [ANTIGRAVITY STDIN] Formato legado { decision: 'deny' } alterado (exit=${res.status}, stdout=${res.stdout})`);
+    failures++;
+  }
+}
+
+// hooks.json (Antigravity) precisa cobrir as ferramentas de terminal das duas plataformas
+{
+  const hooksJson = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'hooks.json'), 'utf-8'));
+  const matcher = hooksJson['safety-firewall'].PreToolUse[0].matcher.split('|');
+  for (const tool of ['run_command', 'execute_command', 'bash', 'Bash']) {
+    if (!matcher.includes(tool)) {
+      console.error(`❌ [HOOKS.JSON] Matcher do PreToolUse não inclui "${tool}"`);
+      failures++;
+    }
+  }
+}
+
 if (failures > 0) {
   console.error(`\n💥 Firewall falhou em ${failures} caso(s) de teste.`);
   process.exit(1);
 }
 
-console.log(`✅ Firewall de Comandos no SO aprovado em ${shouldBlock.length} bloqueios destrutivos e ${shouldAllow.length} casos legítimos (zero falsos positivos).`);
+console.log(`✅ Firewall de Comandos no SO aprovado em ${shouldBlock.length} bloqueios destrutivos e ${shouldAllow.length} casos legítimos (zero falsos positivos), mais ${claudeChecks} checagens no formato do Claude Code (Bash e PowerShell).`);
