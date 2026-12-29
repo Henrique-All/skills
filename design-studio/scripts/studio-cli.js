@@ -21,6 +21,7 @@ const { spawn } = require('child_process');
 const {
   makeId,
   getDesignDir,
+  getDirectionsDir,
   loadState,
   saveState,
   createSnapshot,
@@ -59,7 +60,9 @@ Comandos:
     const name = getFlagValue(rest, '--name=') || path.basename(projectDir);
     const state = loadState(projectDir, name);
     saveState(projectDir, state);
+    fs.mkdirSync(getDirectionsDir(projectDir), { recursive: true });
     console.log(`✅ Design Studio inicializado em: ${getDesignDir(projectDir)}`);
+    console.log(`   • Direções HTML livres: ${getDirectionsDir(projectDir)}/{A,B,C,current}.html`);
     console.log(`   • Direções prontas: A (${state.directions.A.label}), B (${state.directions.B.label}), C (${state.directions.C.label})`);
     return;
   }

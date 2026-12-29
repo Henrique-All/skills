@@ -19,6 +19,8 @@ const { spawn } = require('child_process');
 const {
   makeId,
   getDesignDir,
+  getDirectionsDir,
+  getDirectionFilePath,
   loadState,
   saveState,
   writeRoundTrigger,
@@ -58,14 +60,16 @@ function readJsonBody(req) {
   });
 }
 
-function setSecurityHeaders(res, contentType) {
+function setSecurityHeaders(res, contentType, isPreview = false) {
   res.setHeader('Content-Type', contentType);
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'SAMEORIGIN');
   res.setHeader('Referrer-Policy', 'no-referrer');
   res.setHeader(
     'Content-Security-Policy',
-    "default-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; frame-src 'self'; img-src 'self' data: https:;"
+    isPreview
+      ? "default-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.tailwindcss.com https://unpkg.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: https:; frame-src 'self';"
+      : "default-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; frame-src 'self'; img-src 'self' data: https:;"
   );
 }
 
@@ -98,17 +102,26 @@ function createStudioServer(projectDir, options = {}) {
     saveState(targetDir, state);
   }
 
-  // Observa alterações externas feitas pela IA em .design/state.json para Live Reload sem F5
+  // Observa alterações externas feitas pela IA em .design/state.json E .design/directions/*.html para Live Reload sem F5
   const designDir = getDesignDir(targetDir);
+  const directionsDir = getDirectionsDir(targetDir);
   let watcher = null;
+  let dirWatcher = null;
   let debounceTimer = null;
+  const triggerLiveBroadcast = () => {
+    clearTimeout(debounceTimer);
+    debounceTimer = setTimeout(broadcastUpdate, 120);
+  };
   try {
-    fs.mkdirSync(designDir, { recursive: true });
+    fs.mkdirSync(directionsDir, { recursive: true });
     watcher = fs.watch(designDir, (_event, filename) => {
       if (filename && filename !== 'state.json') return;
       if (Date.now() - lastInternalWriteAt < 250) return;
-      clearTimeout(debounceTimer);
-      debounceTimer = setTimeout(broadcastUpdate, 120);
+      triggerLiveBroadcast();
+    });
+    dirWatcher = fs.watch(directionsDir, (_event, filename) => {
+      if (filename && !filename.endsWith('.html')) return;
+      triggerLiveBroadcast();
     });
   } catch {
     // Fallback silencioso se o SO não suportar fs.watch no diretório
@@ -143,9 +156,14 @@ function createStudioServer(projectDir, options = {}) {
         return;
       }
 
-      // 3. Estado atual
+      // 3. Estado atual (sinaliza automaticamente se .design/directions/current.html existe)
       if (method === 'GET' && pathname === '/api/state') {
-        return sendJson(res, 200, loadState(targetDir, projectName));
+        const currentState = loadState(targetDir, projectName);
+        const currentRefFile = getDirectionFilePath(targetDir, 'CURRENT');
+        if (currentRefFile && fs.existsSync(currentRefFile) && !currentState.currentReferenceHtml) {
+          currentState.currentReferenceHtml = '__FILE__';
+        }
+        return sendJson(res, 200, currentState);
       }
 
       if (method === 'PATCH' && pathname === '/api/state') {
@@ -164,7 +182,7 @@ function createStudioServer(projectDir, options = {}) {
         return sendJson(res, 200, state);
       }
 
-      // 4. Preview HTML da Direção A / B / C / MIX ou Versão Histórica
+      // 4. Preview HTML da Direção A / B / C / MIX / CURRENT ou Versão Histórica
       if (method === 'GET' && pathname.startsWith('/api/preview/')) {
         const rawDir = decodeURIComponent(pathname.slice('/api/preview/'.length)).toUpperCase();
         const dirId = ALLOWED_DIRECTIONS.has(rawDir) ? rawDir : 'A';
@@ -172,8 +190,8 @@ function createStudioServer(projectDir, options = {}) {
         const version = parsedUrl.searchParams.get('version') || null;
         const interactive = parsedUrl.searchParams.get('interactive') === '1';
         const state = loadState(targetDir, projectName);
-        const html = renderCanvasHtml(state, { direction: dirId, theme, version, interactive });
-        setSecurityHeaders(res, 'text/html; charset=utf-8');
+        const html = renderCanvasHtml(state, { projectDir: targetDir, direction: dirId, theme, version, interactive });
+        setSecurityHeaders(res, 'text/html; charset=utf-8', true);
         res.statusCode = 200;
         res.end(html);
         return;
@@ -335,6 +353,9 @@ function createStudioServer(projectDir, options = {}) {
   server.on('close', () => {
     if (watcher) {
       try { watcher.close(); } catch {}
+    }
+    if (dirWatcher) {
+      try { dirWatcher.close(); } catch {}
     }
     for (const client of sseClients) {
       try { client.end(); } catch {}

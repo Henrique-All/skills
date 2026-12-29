@@ -30,7 +30,8 @@ const requiredFiles = [
   'scripts/lib/studio-core.js',
   'scripts/studio-server.js',
   'scripts/studio-cli.js',
-  'scripts/studio-ui.html'
+  'scripts/studio-ui.html',
+  'references/art-direction-playbook.md'
 ];
 
 console.log('🧪 Validando arquivos da skill design-studio...\n');
@@ -141,18 +142,42 @@ async function runLiveServerTests() {
     const waitJson = JSON.parse(waitRaw);
     assert(waitJson.userMessages.some((m) => m.text.includes('verde esmeralda')), 'wait-feedback deve retornar imediatamente o feedback do chat ao vivo');
 
-    // Testar customCss + preview CURRENT
+    // Testar customCss + arquivos HTML reais em .design/directions/{A,current}.html (sem JSON escapado)
     const statePath = path.join(tmpDir, '.design', 'state.json');
     const curState = JSON.parse(fs.readFileSync(statePath, 'utf-8'));
     curState.directions.A.customCss = '.custom-craft-rule { letter-spacing: -0.02em; }';
-    curState.currentReferenceHtml = '<main data-section="hero"><h1>Tela Atual</h1></main>';
     fs.writeFileSync(statePath, JSON.stringify(curState, null, 2), 'utf-8');
 
     const customCssPreview = await httpRequest(port, 'GET', '/api/preview/A?theme=dark');
     assert(customCssPreview.text.includes('.custom-craft-rule') && customCssPreview.text.includes('fonts.googleapis.com'), 'Preview deve incluir customCss da direção e Google Fonts');
 
+    const directionsDir = path.join(tmpDir, '.design', 'directions');
+    fs.mkdirSync(directionsDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(directionsDir, 'A.html'),
+      '<!DOCTYPE html><html><head><title>Proposta A Produção</title></head><body><main data-section="hero"><h1>Dashboard Produção A</h1></main></body></html>',
+      'utf-8'
+    );
+    fs.writeFileSync(
+      path.join(directionsDir, 'current.html'),
+      '<!DOCTYPE html><html><head><title>Atual</title></head><body><main data-section="hero"><h1>Tela Atual Real</h1></main></body></html>',
+      'utf-8'
+    );
+
+    const filePreviewA = await httpRequest(port, 'GET', '/api/preview/A?theme=dark&interactive=1');
+    assert(
+      filePreviewA.status === 200 &&
+      filePreviewA.text.includes('Dashboard Produção A') &&
+      filePreviewA.text.includes('data-theme="dark"') &&
+      filePreviewA.text.includes('ds:elementPicked'),
+      'Preview A deve carregar .design/directions/A.html injetando data-theme, fontes e bridge de pinos'
+    );
+
+    const stateWithCurrent = await httpRequest(port, 'GET', '/api/state');
+    assert(Boolean(stateWithCurrent.json.currentReferenceHtml), 'GET /api/state deve sinalizar current.html automaticamente');
+
     const currentPreview = await httpRequest(port, 'GET', '/api/preview/CURRENT?theme=light');
-    assert(currentPreview.status === 200 && currentPreview.text.includes('Tela Atual'), 'Preview CURRENT deve renderizar a tela atual de referência');
+    assert(currentPreview.status === 200 && currentPreview.text.includes('Tela Atual Real'), 'Preview CURRENT deve renderizar .design/directions/current.html');
 
     execFileSync(process.execPath, [cliPath, 'resolve-pins', tmpDir, '--reply=Ajustado hero e contraste'], { encoding: 'utf-8' });
     const afterResolve = await httpRequest(port, 'GET', '/api/state');

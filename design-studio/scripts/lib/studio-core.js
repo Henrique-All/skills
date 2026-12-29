@@ -64,6 +64,142 @@ function getDesignDir(projectDir) {
   return path.join(base, '.design');
 }
 
+function getDirectionsDir(projectDir) {
+  return path.join(getDesignDir(projectDir), 'directions');
+}
+
+function getDirectionFilePath(projectDir, dirId) {
+  const safeId = String(dirId || 'A').toUpperCase();
+  if (safeId === 'CURRENT') return path.join(getDirectionsDir(projectDir), 'current.html');
+  if (['A', 'B', 'C'].includes(safeId)) return path.join(getDirectionsDir(projectDir), `${safeId}.html`);
+  return null;
+}
+
+function buildInteractiveBridgeScript(theme, tokens) {
+  const safeTheme = theme === 'light' ? 'light' : 'dark';
+  const safeAccent = tokens && typeof tokens.accent === 'string' ? tokens.accent : '#2563eb';
+  const safeRadius = tokens && Number.isFinite(Number(tokens.radius)) ? Number(tokens.radius) : 10;
+  return `
+<script>
+(function(){
+  try {
+    document.documentElement.setAttribute('data-theme', ${JSON.stringify(safeTheme)});
+    document.documentElement.classList.toggle('dark', ${JSON.stringify(safeTheme === 'dark')});
+    document.documentElement.style.setProperty('--accent', ${JSON.stringify(safeAccent)});
+    document.documentElement.style.setProperty('--radius', ${JSON.stringify(`${safeRadius}px`)});
+    if (window.lucide && typeof window.lucide.createIcons === 'function') {
+      window.lucide.createIcons();
+    }
+  } catch {}
+  let pickMode = false;
+  let hoverEl = null;
+  const box = document.createElement('div');
+  box.id = '__ds_hover_box';
+  box.style.cssText = 'position:fixed;pointer-events:none;z-index:99999;border:2px solid #2563eb;background:rgba(37,99,235,0.10);border-radius:6px;display:none;transition:left 60ms ease,top 60ms ease,width 60ms ease,height 60ms ease;';
+  const tag = document.createElement('div');
+  tag.style.cssText = 'position:absolute;top:-24px;left:-2px;background:#2563eb;color:#fff;font:600 11px/1 system-ui,sans-serif;padding:4px 8px;border-radius:4px;white-space:nowrap;';
+  box.appendChild(tag);
+  const attachBox = () => {
+    if (document.body && !document.getElementById('__ds_hover_box')) document.body.appendChild(box);
+    if (window.lucide && typeof window.lucide.createIcons === 'function') {
+      try { window.lucide.createIcons(); } catch {}
+    }
+  };
+  document.addEventListener('DOMContentLoaded', attachBox);
+  if (document.body) attachBox();
+
+  function describeEl(el) {
+    if (!el || el === document.body || el === document.documentElement) return null;
+    const sec = el.closest('[data-section]');
+    const sectionName = sec ? sec.getAttribute('data-section') : 'page';
+    const label = el.getAttribute('data-label') || (sec && sec === el ? sec.getAttribute('data-label') : '') || (el.tagName.toLowerCase() + (el.textContent ? ': ' + el.textContent.trim().slice(0, 36) : ''));
+    const cls = typeof el.className === 'string' && el.className.trim() ? '.' + el.className.trim().split(/\\s+/).slice(0, 2).join('.') : '';
+    const selector = '[data-section="' + sectionName + '"] ' + el.tagName.toLowerCase() + cls;
+    return { section: sectionName, label: label.trim(), selector };
+  }
+
+  window.addEventListener('message', (ev) => {
+    if (!ev.data || typeof ev.data !== 'object') return;
+    if (ev.data.type === 'ds:setPickMode') {
+      pickMode = Boolean(ev.data.enabled);
+      if (document.body) document.body.style.cursor = pickMode ? 'crosshair' : '';
+      if (!pickMode) box.style.display = 'none';
+    }
+  });
+
+  document.addEventListener('mousemove', (ev) => {
+    if (!pickMode) return;
+    const el = document.elementFromPoint(ev.clientX, ev.clientY);
+    if (!el || el.id === '__ds_hover_box' || el === document.body || el === document.documentElement) {
+      box.style.display = 'none';
+      return;
+    }
+    hoverEl = el;
+    const rect = el.getBoundingClientRect();
+    const info = describeEl(el);
+    box.style.display = 'block';
+    box.style.left = rect.left + 'px';
+    box.style.top = rect.top + 'px';
+    box.style.width = rect.width + 'px';
+    box.style.height = rect.height + 'px';
+    tag.textContent = info ? (info.section + ' · ' + info.label.slice(0, 32)) : el.tagName.toLowerCase();
+  }, true);
+
+  document.addEventListener('click', (ev) => {
+    if (!pickMode) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    const el = hoverEl || ev.target;
+    const info = describeEl(el) || { section: 'page', label: 'Elemento', selector: 'body' };
+    const docH = Math.max(document.documentElement.scrollHeight, 1);
+    const docW = Math.max(document.documentElement.scrollWidth, 1);
+    window.parent.postMessage({
+      type: 'ds:elementPicked',
+      payload: {
+        section: info.section,
+        selector: info.selector,
+        elementLabel: info.label,
+        xPct: Number(((ev.pageX / docW) * 100).toFixed(2)),
+        yPct: Number(((ev.pageY / docH) * 100).toFixed(2))
+      }
+    }, '*');
+  }, true);
+})();
+</script>`;
+}
+
+function injectIntoHtmlDocument(rawHtml, { theme = 'dark', tokens = null, interactive = false } = {}) {
+  const safeTheme = theme === 'light' ? 'light' : 'dark';
+  let html = String(rawHtml || '');
+  const headAssets = `
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@500;600;700&family=DM+Sans:wght@400;500;600;700&family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" />`;
+
+  if (!/fonts\.googleapis\.com/.test(html) && /<\/head>/i.test(html)) {
+    html = html.replace(/<\/head>/i, `${headAssets}\n</head>`);
+  }
+  if (/<html\b/i.test(html)) {
+    html = html.replace(/<html([^>]*)>/i, (_full, attrs) => {
+      const cleaned = attrs
+        .replace(/\sdata-theme=(['"])[^'"]*\1/i, '')
+        .replace(/\sclass=(['"])([^'"]*)\1/i, (_m, q, cls) => {
+          const filtered = cls.split(/\s+/).filter((c) => c && c !== 'dark' && c !== 'light');
+          if (safeTheme === 'dark') filtered.push('dark');
+          return filtered.length ? ` class=${q}${filtered.join(' ')}${q}` : '';
+        });
+      const hasClass = /\sclass=/i.test(cleaned);
+      const classAttr = !hasClass && safeTheme === 'dark' ? ' class="dark"' : '';
+      return `<html${cleaned}${classAttr} data-theme="${safeTheme}">`;
+    });
+  }
+  if (interactive) {
+    const bridge = buildInteractiveBridgeScript(safeTheme, tokens);
+    html = /<\/body>/i.test(html) ? html.replace(/<\/body>/i, `${bridge}\n</body>`) : `${html}\n${bridge}`;
+  }
+  return html;
+}
+
 function buildSectionHtml(dirId, projectName, copy) {
   const safeName = escapeHtml(projectName || 'Meu Projeto');
   const c = copy && typeof copy === 'object' ? copy : {};
@@ -554,6 +690,20 @@ function renderCanvasHtml(state, options = {}) {
   const theme = options.theme === 'light' ? 'light' : 'dark';
   const interactive = Boolean(options.interactive);
   const versionId = options.version || null;
+  const projectDir = options.projectDir || null;
+
+  // 1. Prioridade máxima: arquivo HTML real em .design/directions/{A,B,C,current}.html (sem escape JSON!)
+  if (!versionId && projectDir && dirId !== 'MIX') {
+    const filePath = getDirectionFilePath(projectDir, dirId);
+    if (filePath && fs.existsSync(filePath)) {
+      const rawFileHtml = fs.readFileSync(filePath, 'utf-8');
+      if (rawFileHtml.trim()) {
+        const dirKey = ['A', 'B', 'C'].includes(dirId) ? dirId : 'A';
+        const dirTokens = safeState.directions?.[dirKey]?.tokens || null;
+        return injectIntoHtmlDocument(rawFileHtml, { theme, tokens: dirTokens, interactive });
+      }
+    }
+  }
 
   let tokens;
   let sections;
@@ -588,6 +738,13 @@ function renderCanvasHtml(state, options = {}) {
   const fonts = FONT_PAIRINGS[tokens.fontPairing] || FONT_PAIRINGS['inter-jakarta'];
   const radius = Number.isFinite(Number(tokens.radius)) ? Number(tokens.radius) : 10;
   const padScale = tokens.density === 'compact' ? '44px' : tokens.density === 'editorial' ? '84px' : '64px';
+
+  if (versionId && Array.isArray(safeState.versions)) {
+    const snap = safeState.versions.find((v) => v.id === versionId);
+    if (snap && snap.customHtml && /<!DOCTYPE html|<html\b/i.test(snap.customHtml)) {
+      return injectIntoHtmlDocument(snap.customHtml, { theme, tokens: snap.tokens, interactive: false });
+    }
+  }
 
   const bodyMarkup = customHtml
     ? customHtml
@@ -900,6 +1057,8 @@ function createSnapshot(projectDir, label) {
   const nextNum = (Array.isArray(state.versions) ? state.versions.length : 0) + 1;
   const dirKey = state.activeDirection === 'MIX' ? 'A' : (state.activeDirection || 'A');
   const dir = state.directions[dirKey] || state.directions.A;
+  const dirFile = getDirectionFilePath(projectDir, state.activeDirection || 'A');
+  const fileHtml = dirFile && fs.existsSync(dirFile) ? fs.readFileSync(dirFile, 'utf-8') : null;
   const snap = {
     id: `v${nextNum}`,
     label: label || `v${nextNum} · Rodada #${state.round || 1}`,
@@ -907,7 +1066,7 @@ function createSnapshot(projectDir, label) {
     activeDirection: state.activeDirection || 'A',
     tokens: JSON.parse(JSON.stringify(dir.tokens)),
     sections: JSON.parse(JSON.stringify(getComposedSections(state, state.activeDirection || 'A'))),
-    customHtml: dir.customHtml || null,
+    customHtml: fileHtml || dir.customHtml || null,
     customCss: dir.customCss || '',
     summary: label || `Snapshot automático da direção ${state.activeDirection}`
   };
@@ -943,7 +1102,7 @@ function exportApprovedArtifacts(projectDir) {
   fs.writeFileSync(mdPath, generateDesignSystemMd(state), 'utf-8');
   fs.writeFileSync(jsonPath, JSON.stringify(tokensPayload, null, 2), 'utf-8');
   fs.writeFileSync(cssPath, generateTokensCss(dir.tokens), 'utf-8');
-  fs.writeFileSync(htmlPath, renderCanvasHtml(state, { direction: state.activeDirection, theme: state.activeTheme || 'dark', interactive: false }), 'utf-8');
+  fs.writeFileSync(htmlPath, renderCanvasHtml(state, { projectDir, direction: state.activeDirection, theme: state.activeTheme || 'dark', interactive: false }), 'utf-8');
 
   return {
     designSystemMd: mdPath,
@@ -958,6 +1117,9 @@ module.exports = {
   escapeHtml,
   makeId,
   getDesignDir,
+  getDirectionsDir,
+  getDirectionFilePath,
+  injectIntoHtmlDocument,
   createDefaultDirections,
   createInitialState,
   loadState,
