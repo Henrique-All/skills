@@ -5,6 +5,26 @@ Todas as alterações notáveis deste projeto serão documentadas neste arquivo.
 O formato é baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/),
 e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
+## [2.9.1] - 2026-12-29 — 🛡️ Firewall, Autofix e Seletor de Versões
+
+A release 2.8.1 foi publicada de uma branch que nunca entrou no `master`, então a 2.8.2 e a 2.9.0 saíram sem parte dela. Esta versão traz o que faltava, revisado.
+
+### 🐛 Corrigido
+- **Seletor de versões (`switch-version.js`) falhava no Linux:** baixava `.zip`, que o GNU tar não lê. Agora usa `.tar.gz`, com limite de tamanho, tempo e redirecionamentos, recusa de links simbólicos e `--sha256` validado. O instalador baixado não recebe mais os tokens do ambiente.
+- **`install.js --version=<tag>`** saía com sucesso sem fazer nada.
+- **Firewall deixava passar** comandos em `bash -c`, `powershell -Command`, `cmd /c`, `eval`, `env`, `nohup`, `timeout`, `xargs`, depois de `&`, com `git -C`, `git push +branch`, e alvos como `/etc` e `/home/<usuário>`.
+- **Firewall bloqueava por engano** mensagens de commit, `echo` e buscas que só citavam `DROP TABLE` ou `rm -rf /`.
+
+### ✨ Adicionado
+- **Firewall:** pede confirmação em `git reset --hard`, `git clean -f`, `docker system prune`, `prisma migrate reset` e exclusão de branch remota. Limpeza dentro de projetos (`~/app/node_modules`) continua livre.
+- **`devsecops-audit --fix`:** corrige JWT sem algoritmo, CORS `*` com credenciais, `JWT_SECRET` com valor padrão, vazamento de erro e dependência `*`. Gera `.code-map/security-remediation-report.md`, sem trechos que possam conter segredos. Não mexe em JWT com chave pública.
+- **Cartografia com linhas:** `INDEX.md`, `graph.json` e `query` mostram as linhas de funções e rotas; `query` também busca pelo nome da função.
+
+### 🔧 Alterado
+- **`git push --force`** é bloqueado mesmo junto com `--force-with-lease`, porque o `--force` anula a proteção.
+- **`audit-code-full`:** funções `validate*`, `assert*` e `ensure*` que lançam `Error` não contam mais como falha.
+- Removidos os scripts avulsos `publish-*.js` e `create-github-releases.js`.
+
 ## [2.9.0] - 2026-12-29 — 🎨 Design Studio
 
 ### Nova skill `design-studio` (`orch studio`) e 12º subagente `design-director`

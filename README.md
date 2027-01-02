@@ -1,4 +1,4 @@
-# ⚡ Enterprise AI Suite (v2.9.0)
+# ⚡ Enterprise AI Suite (v2.9.1)
 
 > **Plugin Oficial, Enxame de 12 Subagentes Especialistas, 11 Skills de Engenharia e Firewall de Segurança no SO.**  
 > Desenvolvido para apoiar agentes de IA (**Google Antigravity**, **ChatGPT Codex / OpenAI Codex**, **OpenCode**, **Claude Code**, **Cursor**, **Windsurf**, **Copilot**) com engenharia de software determinística — reduzindo alucinações de caminho e contrato por meio de evidências estáticas, isolamento de contexto e travas de ciclo de vida.
@@ -11,10 +11,13 @@
 
 ---
 
-## 🆕 Novidades da v2.9.0 — Design Studio Co-Pilot Ao Vivo + Audit-Code-Full + Firewall Claude Code
+## 🆕 Novidades da v2.9.1 — Design Studio Co-Pilot Ao Vivo + Audit-Code-Full + Firewall Claude Code
 
 | Recurso | O que resolve | Onde |
 | :--- | :--- | :--- |
+| **Firewall reforçado** 🆕 | Bloqueia comandos escondidos em `bash -c`, `env`, `xargs`, `&` ou `$(...)`, e pede confirmação em `git reset --hard` e similares. Não barra mais mensagens de commit que citam esses comandos | `scripts/hooks/pre-command-guard.js` |
+| **`devsecops-audit --fix` ampliado** 🆕 | Corrige também JWT sem algoritmo, CORS `*` com credenciais, segredo padrão, vazamento de erro e dependência `*`, com backup e relatório em `.code-map/` | `devsecops-audit` |
+| **Mapa com linhas** 🆕 | O `INDEX.md` e o `query` mostram em que linhas cada função e rota está | `repo-cartographer` |
 | **Nova Skill `design-studio` (`orch studio`)** 🆕 | Planejamento visual ao vivo em `127.0.0.1:4173`: a IA estuda a tela e a marca do projeto, desenha até 3 direções em HTML real, confere cada uma com prints e medições (`review`) e revisa com você por comentários feitos sobre o design. Inclui comparação, Mix, versões e exportação de tokens lidos do HTML aprovado | `design-studio` / `design-director.agent.md` |
 | **Firewall de Comandos Ativo no Claude Code** | Bloqueio nativo de comandos destrutivos na ferramenta `Bash`/`PowerShell` do Claude Code (`PreToolUse` registrado automaticamente em `~/.claude/settings.json` com caminho absoluto) | `scripts/hooks/pre-command-guard.js` / `claude-hooks.js` |
 | **Nova Skill `audit-code-full` (`orch qa`)** | QA 360° que percorre todo o código, executa fuzzing brute-force isolado em subprocesso `node:vm`, valida paleta de cores UI, testa se todos os botões têm ação real e gera o `.code-map/INDEX.md` completo ao final | `audit-code-full` |
@@ -92,7 +95,7 @@ npm test
 
 ## 💰 Eficiência de Contexto & Economia de Tokens
 
-> **Engenharia de Contexto Efêmero:** Como a v2.9.0 reduz o consumo de tokens enviados ao contexto principal da LLM por meio de indexação cartográfica local e subagentes descartáveis.
+> **Engenharia de Contexto Efêmero:** Como a v2.9.1 reduz o consumo de tokens enviados ao contexto principal da LLM por meio de indexação cartográfica local e subagentes descartáveis.
 
 ### 🧪 Benchmark Reproduzível no Próprio Repositório (`npm run benchmark:tokens`)
 
@@ -214,6 +217,8 @@ Os subagentes operam em **janelas de contexto limpas e descartáveis**, permitin
 
 ## 🛑 Firewall de Segurança no SO (`hooks.json`)
 
+Comandos aninhados (`bash -c`, `powershell -Command`, `cmd /c`, `eval`, `$(...)`) e prefixados (`sudo`, `env`, `nohup`, `timeout`, `xargs`) também são avaliados. Ações com uso legítimo (`git reset --hard`, `git clean -f`, `docker system prune`, exclusão de branch remota) pedem confirmação. É uma camada extra de proteção, não um sandbox.
+
 O monorepo conta com firewall determinístico de comandos no SO (`pre-command-guard.js`) que intercepta comandos de terminal antes de executar (`PreToolUse`) e bloqueia operações destrutivas (`DROP TABLE`, `rm -rf /`, `rm -fr ./*`, `Remove-Item -Recurse -Force`, `git push --force`, `prisma migrate reset --force`). A suite opera em modo desburocratizado com zero intromissão ou ruído no chat.
 
 - **Antigravity:** lê o `hooks.json` do plugin (`run_command`, `execute_command`, `bash`).
@@ -268,7 +273,7 @@ O monorepo conta com firewall determinístico de comandos no SO (`pre-command-gu
   - 🗝️ `RULE_JWT_MISSING_ALGORITHM_OPTION` (MEDIUM): `jwt.verify()` sem opção explícita `{ algorithms: ['HS256'] }`;
   - 🖥️ `RULE_TAURI_IPC_UNRESTRICTED_CSP` (HIGH): Tauri desktop combinando CSP nula com comandos de shell ativos;
 - Auditoria estritamente somente-leitura por padrão dos 18 pilares OWASP e DevSecOps (`node devsecops-audit/scripts/audit.js`);
-- Autofix de links vulneráveis e cookies com suporte a `--dry-run` e backup `.bak` automático (`node devsecops-audit/scripts/audit.js --fix`);
+- Autofix de links, cookies, JWT, CORS, erros expostos e dependências sem versão, com relatório em `.code-map/security-remediation-report.md`, suporte a `--dry-run` e backup `.bak` automático (`node devsecops-audit/scripts/audit.js --fix`);
 - Exportação SARIF v2.1.0 para GitHub Code Scanning (`--sarif`) e JSON estruturado (`--json`);
 - Git hook pre-commit bloqueante (`node devsecops-audit/scripts/install-hook.js`);
 - Coexistência limpa com ferramentas terceiras (resolvido conflito de rota com Cloudflare).
@@ -364,7 +369,7 @@ npm test
 
 ```
 enterprise-ai-suite/
-├── plugin.json            # Manifesto oficial do Plugin Antigravity (v2.9.0)
+├── plugin.json            # Manifesto oficial do Plugin Antigravity (v2.9.1)
 ├── hooks.json             # Travas de ciclo de vida reativas no SO (Firewall de comandos)
 ├── LICENSE                # Licença MIT
 ├── bin/

@@ -179,6 +179,37 @@ try {
   if (indexMd.includes('.agents/plugins/enterprise-ai-suite/skills/repo-cartographer')) problems.push('INDEX.md ainda aponta caminho fixo .agents/plugins');
   if (!indexMd.includes('cartographer.js') || !indexMd.includes('orphans')) problems.push('INDEX.md sem caminho real da CLI / comando orphans');
 
+  // Faixas de linha de funções e rotas (v2.9.1)
+  const symFile = path.join(tmp, 'src', 'symbols.js');
+  fs.writeFileSync(symFile, [
+    'export function outer(a) {',          // 1
+    '  const inner = (x) => {',            // 2
+    '    return x;',                       // 3
+    '  };',                                // 4
+    '  return inner(a);',                  // 5
+    '}',                                   // 6
+    '',                                    // 7
+    'const one = (x) => x + 1;',           // 8
+    '',                                    // 9
+    'export function many(',               // 10
+    '  a,',                                // 11
+    '  b',                                 // 12
+    ') {',                                 // 13
+    '  return a + b;',                     // 14
+    '}',                                   // 15
+    '',                                    // 16
+    "router.post('/orders', many);"        // 17
+  ].join('\n'));
+  execSync(`node "${cartographerScript}" init "${tmp}"`, { stdio: 'ignore' });
+  const symNode = JSON.parse(fs.readFileSync(path.join(tmp, '.code-map', 'graph.json'), 'utf-8')).nodes.find((n) => n.path === 'src/symbols.js');
+  const ranges = symNode ? symNode.symbols.map((s) => `${s.name}:${s.line}-${s.endLine}`).join(' ') : 'arquivo não mapeado';
+  if (ranges !== 'outer:1-6 inner:2-4 one:8-8 many:10-15') problems.push(`faixas de linha incorretas: ${ranges}`);
+  if (!symNode || symNode.linesCount !== 17 || symNode.routes[0]?.line !== 17) problems.push('linesCount/rota com linha incorretos');
+  const symQuery = execSync(`node "${cartographerScript}" query many`, { cwd: tmp, encoding: 'utf-8' });
+  if (!symQuery.includes('many:L10-15')) problems.push('query não encontra função pelo nome');
+  fs.rmSync(symFile);
+  execSync(`node "${cartographerScript}" init "${tmp}"`, { stdio: 'ignore' });
+
   // Cache incremental: 2ª execução reaproveita os nós não modificados
   execSync(`node "${cartographerScript}" init "${tmp}"`, { stdio: 'ignore' });
   const graph2 = JSON.parse(fs.readFileSync(path.join(tmp, '.code-map', 'graph.json'), 'utf-8'));

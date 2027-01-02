@@ -84,7 +84,27 @@ node scripts/audit.js --pilares=2,3,5
 
 # Exportar em formato JSON para pipelines ou ferramentas externas
 node scripts/audit.js --json
+
+# Simular e depois aplicar as correções automáticas
+node scripts/audit.js --fix --dry-run
+node scripts/audit.js --fix
 ```
+
+### 🔧 Correção automática (`--fix`)
+Cria backup `.bak` de cada arquivo (desligue com `--no-backup`) e grava o antes/depois em `.code-map/security-remediation-report.md`. Só tira do relatório o que foi corrigido de fato.
+
+| Regra | Correção |
+| :--- | :--- |
+| `RULE_JWT_MISSING_ALGORITHM_OPTION` | `algorithms: ['HS256']` em `jwt.verify()`. Se o arquivo usa chave pública (RS256, JWKS etc.), não altera |
+| `CORS_WILDCARD_CREDENTIALS` | `origin: process.env.CORS_ORIGIN \|\| false` |
+| `JWT_SECRET_FALLBACK` | Remove o valor padrão |
+| `COOKIE_INSECURE_FLAGS` | `httpOnly`, `sameSite` e `secure` |
+| `ERROR_STACK_LEAK_IN_RESPONSE` | Resposta de erro genérica |
+| `FRONTEND_REVERSE_TABNABBING` | `rel="noopener noreferrer"` |
+| `SUPPLY_CHAIN_KNOWN_CVE` | Range da versão corrigida |
+| `SUPPLY_CHAIN_UNPINNED_DEPENDENCY` | Fixa `*`/`latest` na versão do lockfile |
+
+Depois do `--fix`, avise o usuário para definir `CORS_ORIGIN` e `JWT_SECRET` no ambiente, quando essas regras forem corrigidas: sem elas, o CORS fica fechado e o login falha.
 
 ### 🎯 Precisão, Adoção em Projetos Legados & CVEs (v2.7.0)
 

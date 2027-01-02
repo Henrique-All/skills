@@ -1,6 +1,6 @@
 {
   "name": "henrique-skills-monorepo",
-  "version": "2.9.0",
+  "version": "2.9.1",
   "description": "Enterprise AI Suite — Monorepo de Plugin, 12 Subagentes Especialistas e 11 Skills para Agentes de IA (Antigravity, ChatGPT Codex, OpenCode, Claude Code, Cursor)",
   "bin": {
     "orch": "./bin/orch.js"
